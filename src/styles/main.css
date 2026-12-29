@@ -100,36 +100,46 @@ body {
 
 /* モード切替ボタン（ヘッダーボタンと同じ角丸） */
 .bc-mode-toggle {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   margin-left: auto;
   min-height: 42px;
-  padding: 9px 16px;
+  padding: 9px 15px;
   border: 2px solid rgb(255 255 255 / 0.82);
   border-radius: 12px;
-  background: #fff;
+  background: #ffffff;
   color: var(--bc-blue-dark);
   font-family: inherit;
   font-size: 0.92rem;
   font-weight: 800;
   line-height: 1.2;
+  white-space: nowrap;
   cursor: pointer;
   box-shadow: 0 2px 5px rgb(21 101 192 / 0.18);
   transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
     transform 0.12s ease,
     box-shadow 0.12s ease;
 }
 
 .bc-mode-toggle:hover {
+  background: #edf7ff;
+  border-color: #ffffff;
   transform: translateY(-1px);
-  box-shadow: 0 4px 8px rgb(0 0 0 / 0.25);
+  box-shadow: 0 4px 9px rgb(21 101 192 / 0.24);
 }
 
 .bc-mode-toggle:active {
   transform: translateY(0);
+  box-shadow: 0 1px 3px rgb(21 101 192 / 0.18);
 }
 
 .bc-mode-toggle:focus-visible {
-  outline: 3px solid rgb(255 255 255 / 0.8);
-  outline-offset: 2px;
+  outline: 3px solid #fff59d;
+  outline-offset: 3px;
 }
 
 /* ---------- タブ（狭幅用。PC 幅では非表示） ---------- */

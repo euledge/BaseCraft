@@ -12,16 +12,17 @@
 .bc-save-status {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   min-height: 42px;
-  padding: 8px 14px;
+  padding: 9px 15px;
   border: 2px solid #a9d8b5;
   border-radius: 12px;
   background: #edf9f0;
   color: #287a3c;
   font-family: inherit;
-  font-size: 0.88rem;
+  font-size: 0.92rem;
   font-weight: 800;
-  line-height: 1;
+  line-height: 1.2;
   white-space: nowrap;
 }
 
@@ -32,7 +33,7 @@
 }
 
 .bc-save-status--error {
-  border: 3px solid #e43d55;
+  border-color: #e43d55;
   background: #fff0f2;
   color: #a51e35;
   box-shadow: 0 0 0 2px rgb(228 61 85 / 0.12);
@@ -47,6 +48,9 @@
 
 .bc-header-btn {
   appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-height: 42px;
   padding: 9px 15px;
   border: 2px solid rgb(255 255 255 / 0.82);
@@ -57,6 +61,7 @@
   font-size: 0.92rem;
   font-weight: 800;
   line-height: 1.2;
+  white-space: nowrap;
   cursor: pointer;
   box-shadow: 0 2px 5px rgb(21 101 192 / 0.18);
   transition:
