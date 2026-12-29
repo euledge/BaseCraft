@@ -1,14 +1,20 @@
 import { parse, type Node } from 'acorn'
 
-type Statement = Node & { body?: Statement | Statement[], directive?: string }
+type Statement = Node & { body?: Statement | Statement[]; directive?: string }
 
 export function instrumentUserCode(code: string) {
-  const edits: { offset: number, line: number, column: number, order: number, text: string }[] = []
+  const edits: { offset: number; line: number; column: number; order: number; text: string }[] = []
   const guard = 'window.__bcLoopGuard();'
   function insert(node: Node, text: string, end = false, delta = 0) {
     const key = end ? 'end' : 'start'
     const loc = node.loc![key]
-    edits.push({ order: end ? -edits.length - 1 : edits.length, offset: node[key] + delta, line: loc.line, column: loc.column + delta + 1, text })
+    edits.push({
+      order: end ? -edits.length - 1 : edits.length,
+      offset: node[key] + delta,
+      line: loc.line,
+      column: loc.column + delta + 1,
+      text,
+    })
   }
   function visit(node: Statement) {
     const body = node.body
@@ -19,9 +25,11 @@ export function instrumentUserCode(code: string) {
           insert(body, '{' + guard)
           insert(body, '}', true)
         }
-      } else if (/^(FunctionDeclaration|FunctionExpression|ArrowFunctionExpression)$/.test(node.type)) {
+      } else if (
+        /^(FunctionDeclaration|FunctionExpression|ArrowFunctionExpression)$/.test(node.type)
+      ) {
         if (body.type === 'BlockStatement') {
-          const first = Array.isArray(body.body) && body.body.find(s => s.directive === undefined)
+          const first = Array.isArray(body.body) && body.body.find((s) => s.directive === undefined)
           if (first) insert(first, guard)
         } else {
           insert(body, '(window.__bcLoopGuard(),')
@@ -38,12 +46,20 @@ export function instrumentUserCode(code: string) {
   try {
     visit(parse(code, { ecmaVersion: 'latest', locations: true }))
   } catch (cause) {
-    const error = cause as Error & { loc?: { line: number, column: number } }
-    return { ok: false as const, error: { phase: 'syntax' as const, name: error.name,
-      message: error.message, line: error.loc?.line, column: error.loc && error.loc.column + 1 } }
+    const error = cause as Error & { loc?: { line: number; column: number } }
+    return {
+      ok: false as const,
+      error: {
+        phase: 'syntax' as const,
+        name: error.name,
+        message: error.message,
+        line: error.loc?.line,
+        column: error.loc && error.loc.column + 1,
+      },
+    }
   }
   // At a shared end offset close nested expressions before enclosing statements.
-  edits.sort((a,b) => a.offset - b.offset || a.order - b.order)
+  edits.sort((a, b) => a.offset - b.offset || a.order - b.order)
   let cursor = 0
   let result = ''
   const byLine = new Map<number, typeof edits>()

@@ -1,6 +1,8 @@
 import * as runtime from './runtime'
 import * as Blockly from 'blockly'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { createProjectData, loadLastProjectFromStorage } from './ui/project'
+import { getStarterWorkspaceState } from './blocks'
 import { mountBaseCraft } from './main'
 
 let root: HTMLElement
@@ -9,17 +11,23 @@ let app: ReturnType<typeof mountBaseCraft>
 beforeEach(() => {
   // jsdom には Blockly のラベル幅計測に必要な Canvas がない。
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
-    measureText: (text: string) => ({ width: text.length * 8, fontBoundingBoxAscent: 12, fontBoundingBoxDescent: 4 }),
+    measureText: (text: string) => ({
+      width: text.length * 8,
+      fontBoundingBoxAscent: 12,
+      fontBoundingBoxDescent: 4,
+    }),
   } as CanvasRenderingContext2D)
   root = document.createElement('div')
   document.body.append(root)
   vi.spyOn(runtime, 'createPreviewController')
+  localStorage.clear()
   app = mountBaseCraft(root)
 })
 
 afterEach(() => {
   app?.dispose()
   root.remove()
+  vi.useRealTimers()
   vi.restoreAllMocks()
 })
 
@@ -121,4 +129,121 @@ it('かんたんに戻す前に確認し、確定後も専用ブロックを保�
   expect(notice.hidden).toBe(true)
   expect(root.querySelector('.bc-mode-toggle')?.textContent).toBe('かんたん')
   expect(workspace.getBlockById(id)?.type).toBe('bc_sprite_set_velocity')
+})
+
+function remount(storage: Storage = localStorage) {
+  app.dispose()
+  app = mountBaseCraft(root, { storage })
+}
+
+function editDraft(value: string) {
+  click('[data-source-tab="js"]')
+  const editor = root.querySelector<HTMLTextAreaElement>('.bc-js-editor')!
+  editor.value = value
+  editor.dispatchEvent(new Event('input'))
+  return editor
+}
+
+const pagehide = () => window.dispatchEvent(new Event('pagehide'))
+
+it('ブロック編集とJS下書きを保存し、両方の編集モードを復元する', async () => {
+  const [block] = Blockly.getMainWorkspace().getBlocksByType('bc_draw_text', false)
+  block.setFieldValue('保存した文字', 'TEXT')
+  await vi.waitFor(() => expect(root.querySelector('.bc-save-status--saving')).toBeTruthy())
+  await vi.waitFor(() => expect(loadLastProjectFromStorage(localStorage)).toBeTruthy(), {
+    timeout: 2000,
+  })
+  remount()
+  expect(code()).toContain('保存した文字')
+  vi.useFakeTimers()
+  editDraft('// 下書き')
+  vi.advanceTimersByTime(499)
+  expect(loadLastProjectFromStorage(localStorage)?.jsSource).toBeNull()
+  vi.advanceTimersByTime(1)
+  vi.useRealTimers()
+  remount()
+  expect(Blockly.getMainWorkspace().options.readOnly).toBe(true)
+  expect(root.querySelector<HTMLTextAreaElement>('.bc-js-editor')?.value).toBe('// 下書き')
+  click('.bc-btn--js-back')
+  click('.bc-btn--keep-draft')
+  pagehide()
+  remount()
+  expect(Blockly.getMainWorkspace().options.readOnly).toBe(false)
+  expect(code()).toContain('保存した文字')
+  click('[data-source-tab="js"]')
+  expect(root.querySelector<HTMLTextAreaElement>('.bc-js-editor')?.value).toBe('// 下書き')
+})
+
+it('容量不足を表示してJSの編集内容を保持する', () => {
+  remount({
+    ...localStorage,
+    getItem: () => null,
+    setItem() {
+      throw new DOMException('full', 'QuotaExceededError')
+    },
+  })
+  const editor = editDraft('// 未保存')
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+  document.dispatchEvent(new Event('visibilitychange'))
+  expect(root.querySelector('.bc-save-status--error')?.textContent).toContain('保存容量')
+  expect(editor.value).toBe('// 未保存')
+})
+
+it('まとあてでモードとブロックを切り替え、ハイスコアを作品ごとに分ける', () => {
+  const scores = vi.mocked(runtime.createPreviewController).mock.calls[0][2]!
+  scores.onHighScoreUpdate!('points', 42)
+  expect(scores.getInitialHighScores!().points).toBe(42)
+  click('.bc-btn--run')
+  click('[data-action="samples"]')
+  const cards = Array.from(root.querySelectorAll('.bc-sample-card'))
+  expect(cards).toHaveLength(3)
+  cards
+    .find((card) => card.textContent?.includes('まとあて'))!
+    .querySelector<HTMLButtonElement>('.bc-btn--sample-load')!
+    .click()
+  expect(root.querySelector('iframe')).toBeNull()
+  expect(root.querySelector('.bc-mode-toggle')?.textContent).toBe('ステップアップ')
+  expect(Blockly.getMainWorkspace().getBlocksByType('bc_speech_say', false).length).toBeGreaterThan(
+    0,
+  )
+  for (const api of ['BaseCraft.sound.play', 'BaseCraft.highScore', 'BaseCraft.speech.say']) {
+    expect(code()).toContain(api)
+  }
+  expect(scores.getInitialHighScores!().points).toBeUndefined()
+  pagehide()
+  expect(loadLastProjectFromStorage(localStorage)?.meta.title).toBe('まとあて')
+})
+
+async function importJson(raw: string) {
+  const input = root.querySelector<HTMLInputElement>('input[type=file]')!
+  Object.defineProperty(input, 'files', { configurable: true, value: [{ text: async () => raw }] })
+  input.dispatchEvent(new Event('change'))
+  await Promise.resolve()
+}
+
+it('不正JSONでは実行中の作品を保持し、正常JSONは別IDで実行せずに開く', async () => {
+  const initial = code()
+  click('.bc-btn--run')
+  const frame = root.querySelector('iframe')
+  click('[data-action="project"]')
+  await importJson('{')
+  expect(root.querySelector('.bc-project-feedback--error')).toBeTruthy()
+  expect(code()).toBe(initial)
+  expect(root.querySelector('iframe')).toBe(frame)
+  const project = createProjectData({
+    title: '読込作品',
+    workspace: getStarterWorkspaceState(),
+    mode: 'stepUp',
+    sourceMode: 'js',
+    jsSource: '// imported',
+  })
+  await importJson(JSON.stringify(project))
+  expect(root.querySelector('.bc-project-feedback--ok')?.textContent).toContain('読み込みました')
+  expect(root.querySelector('iframe')).toBeNull()
+  expect(root.querySelector<HTMLTextAreaElement>('.bc-js-editor')?.value).toBe(project.jsSource)
+  pagehide()
+  const saved = loadLastProjectFromStorage(localStorage)!
+  expect(saved.meta.id).not.toBe(project.meta.id)
+  expect(saved.meta.title).toBe(project.meta.title)
+  expect(saved.mode).toBe('stepUp')
 })

@@ -1,9 +1,10 @@
 import type { SpritePreset } from '../assets/sprites'
 
 export function buildGameApiScript(spritePresets: readonly SpritePreset[]): string {
-  const data = JSON.stringify(spritePresets.map(({id, dataUri, fallbackEmoji}) =>
-    [id, {dataUri, fallbackEmoji}])).replaceAll('<', '\\u003c')
-  return `(() => {
+  const data = JSON.stringify(
+    spritePresets.map(({ id, dataUri, fallbackEmoji }) => [id, { dataUri, fallbackEmoji }]),
+  ).replaceAll('<', '\\u003c')
+  return String.raw`(() => {
     const presets = new Map(${data})
     const items = new Map()
     const number = v => Number.isFinite(+v) ? +v : 0
@@ -169,8 +170,173 @@ export function buildGameApiScript(spritePresets: readonly SpritePreset[]): stri
     let points = 0, started, duration = 0
     const elapsed = () => started === undefined ? 0 : Math.min(duration,(performance.now()-started)/1000)
     const remaining = () => Math.ceil(duration-elapsed())
+    // Each sequence uses one voice. The audio clock schedules notes and rests.
+    let context, resuming
+    const voices = new Set()
+    const effects = new Map([
+      ['jump', ['triangle', [[250,.18,850]]]],
+      ['coin', ['sine', [[990,.08],[1320,.18]]]],
+      ['hit', ['sawtooth', [[150,.12,35]]]],
+      ['gameover', ['triangle', [[392,.2],[294,.2],[196,.5,98]]]],
+      ['clear', ['sine', [[523,.1],[659,.1],[784,.1],[1047,.3]]]],
+      ['click', ['square', [[700,.035,300]]]]
+    ])
+    function sequence(wave, notes, volume) {
+      const level = clamp(number(volume),0,100) / 200
+      if (!level || !notes.length || voices.size >= 8) return
+      let osc
+      try {
+        const Audio = window.AudioContext ?? window.webkitAudioContext
+        if (!Audio) return
+        context ??= new Audio()
+        if (context.state === 'suspended') {
+          if (resuming) return
+          const audio = context
+          resuming = audio.resume()?.then(() => {
+            if (context !== audio) return
+            resuming = undefined
+            if (audio.state === 'running') sequence(wave, notes, volume)
+          }).catch(() => {
+            if (context === audio) resuming = undefined
+          })
+          return
+        }
+        osc = context.createOscillator()
+        const envelope = context.createGain()
+        osc.type = wave
+        osc.connect(envelope)
+        envelope.connect(context.destination)
+        const start = context.currentTime
+        let t = start
+        envelope.gain.setValueAtTime(0,start)
+        for (const [hz,length,end] of notes) {
+          if (hz) {
+            osc.frequency.setValueAtTime(hz,t)
+            if (end) osc.frequency.linearRampToValueAtTime(end,t+length)
+            envelope.gain.setValueAtTime(0,t)
+            envelope.gain.linearRampToValueAtTime(level,t+.005)
+            envelope.gain.linearRampToValueAtTime(0,t+length)
+          }
+          t += length
+        }
+        osc.onended = () => voices.delete(osc)
+        voices.add(osc)
+        osc.start(start)
+        osc.stop(t)
+      } catch {
+        voices.delete(osc)
+        osc?.disconnect?.()
+      }
+    }
+    const pitches = {C:0,D:2,E:4,F:5,G:7,A:9,B:11,ド:0,レ:2,ミ:4,ファ:5,ソ:7,ラ:9,シ:11}
+    const sound = {
+      play(effect='coin', volume=60) {
+        const [wave, notes] = effects.get(effect) ?? effects.get('click')
+        sequence(wave, notes, volume)
+      },
+      melody(notes='C4:0.2 E4:0.2 G4:0.3', volume=60) {
+        const parsed = []
+        for (const token of String(notes).trim().toUpperCase().split(/[\s,]+/,64)) {
+          const match = /^(ファ|[A-GRドレミソラシ])([0-8])?(?::(\d*\.?\d+))?$/.exec(token)
+          if (!match) continue
+          const [,name,octave=4,length=.25] = match
+          const offset = pitches[name] - 9 + (octave-4)*12
+          parsed.push([name === 'R' ? 0 : 440 * 2 ** (offset/12), clamp(+length,.02,10)])
+        }
+        sequence('sine',parsed,volume)
+      },
+      stopAll() {
+        for (const osc of voices) {
+          try { osc.stop() } catch {}
+        }
+        voices.clear()
+        try { context?.close()?.catch(() => {}) } catch {}
+        resuming = undefined
+        context = undefined
+      }
+    }
+
+    const scores = new Map()
+    const scoreKey = key => String(key ?? '').replace(/[\x00-\x1f\x7f]/g,'').trim().slice(0,64) || 'best'
+    const storageKey = key => 'basecraft:standalone:score:' + key
+    function readScore(key) {
+      if (!window.__bcReportHighScore) {
+        try {
+          const stored = window.localStorage.getItem(storageKey(key))
+          if (stored !== null && Number.isFinite(+stored) && +stored > (scores.get(key) ?? -Infinity))
+            scores.set(key,+stored)
+        } catch {}
+      }
+      return scores.get(key)
+    }
+    const highScore = {
+      __hydrate(initial) {
+        scores.clear()
+        for (const [key,value] of Object.entries(initial ?? {}))
+          if (Number.isFinite(value)) scores.set(scoreKey(key),value)
+      },
+      get(key='best', defaultValue=0) {
+        return readScore(scoreKey(key)) ?? number(defaultValue)
+      },
+      save(key='best', score=0) {
+        key = scoreKey(key)
+        const value = number(score)
+        const old = readScore(key)
+        if (old !== undefined && old >= value) return old
+        scores.set(key,value)
+        if (window.__bcReportHighScore) window.__bcReportHighScore(key,value)
+        else {
+          try { window.localStorage.setItem(storageKey(key),String(value)) } catch {}
+        }
+        return value
+      }
+    }
+    highScore.set = highScore.save
+
+    let toast, hideTimer, currentSpeech
+    function hideToast() {
+      clearTimeout(hideTimer)
+      toast?.remove()
+      toast = undefined
+    }
+    function showText(text) {
+      hideToast()
+      toast = window.document.createElement('div')
+      toast.setAttribute('role','status')
+      toast.style.cssText = 'position:fixed;bottom:8px;left:5%;max-width:90%;background:#222;color:white;padding:8px;overflow-wrap:anywhere;pointer-events:none;z-index:9999'
+      toast.textContent = '文字でお知らせするよ　' + text
+      window.document.body.append(toast)
+      hideTimer = setTimeout(hideToast,5000)
+    }
+    const speech = {
+      say(text, rate=1) {
+        speech.stop()
+        const message = String(text ?? '').slice(0,300)
+        if (!message) return
+        try {
+          if (window.speechSynthesis && window.SpeechSynthesisUtterance) {
+            const utterance = new window.SpeechSynthesisUtterance(message)
+            currentSpeech = utterance
+            utterance.lang = 'ja-JP'
+            utterance.rate = clamp(number(rate),.5,2)
+            utterance.onerror = () => {
+              if (currentSpeech === utterance) showText(message)
+            }
+            window.speechSynthesis.speak(utterance)
+            return
+          }
+        } catch {}
+        showText(message)
+      },
+      stop() {
+        currentSpeech = undefined
+        try { window.speechSynthesis?.cancel() } catch {}
+        hideToast()
+      }
+    }
+    speech.cancel = speech.stop
     window.BaseCraft = {
-      sprites, input,
+      sprites, input, sound, highScore, speech,
       collision: {
         hit:sprites.overlaps, distance,
         isNear: (x,y,u,v,t) => distance(x,y,u,v) <= number(t),

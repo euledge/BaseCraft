@@ -4,42 +4,93 @@ import { getMessages } from '../i18n/messages'
 import { defaults } from '../blocks/catalog'
 
 const calls: Record<string, string> = {
-  bc_sprite_create: 'sprites.create', bc_sprite_move: 'sprites.move',
-  bc_sprite_set_pos: 'sprites.setPos', bc_sprite_get_pos: 'sprites.getPos',
-  bc_sprite_set_appearance: 'sprites.setAppearance', bc_sprite_set_size: 'sprites.setSize',
-  bc_sprite_clamp_edge: 'sprites.clampEdge', bc_sprite_set_velocity: 'sprites.setVelocity',
-  bc_sprite_bounce_edge: 'sprites.bounceEdge', bc_sprite_remove: 'sprites.remove',
-  bc_collision_hit: 'collision.hit', bc_collision_edge: 'collision.touchesEdge',
-  bc_collision_distance: 'collision.distance', bc_collision_near: 'collision.isNear',
-  bc_input_key_down: 'input.down', bc_input_pointer_down: 'input.pointerDown',
-  bc_score_set: 'score.set', bc_score_add: 'score.add', bc_score_get: 'score.get',
-  bc_score_draw: 'score.draw', bc_timer_start: 'timer.start',
-  bc_timer_remaining: 'timer.remaining', bc_timer_draw: 'timer.draw',
+  bc_sprite_create: 'sprites.create',
+  bc_sprite_move: 'sprites.move',
+  bc_sprite_set_pos: 'sprites.setPos',
+  bc_sprite_get_pos: 'sprites.getPos',
+  bc_sprite_set_appearance: 'sprites.setAppearance',
+  bc_sprite_set_size: 'sprites.setSize',
+  bc_sprite_clamp_edge: 'sprites.clampEdge',
+  bc_sprite_set_velocity: 'sprites.setVelocity',
+  bc_sprite_bounce_edge: 'sprites.bounceEdge',
+  bc_sprite_remove: 'sprites.remove',
+  bc_collision_hit: 'collision.hit',
+  bc_collision_edge: 'collision.touchesEdge',
+  bc_collision_distance: 'collision.distance',
+  bc_collision_near: 'collision.isNear',
+  bc_input_key_down: 'input.down',
+  bc_input_pointer_down: 'input.pointerDown',
+  bc_sound_play: 'sound.play',
+  bc_sound_melody: 'sound.melody',
+  bc_highscore_save: 'highScore.save',
+  bc_highscore_get: 'highScore.get',
+  bc_speech_say: 'speech.say',
+  bc_score_set: 'score.set',
+  bc_score_add: 'score.add',
+  bc_score_get: 'score.get',
+  bc_score_draw: 'score.draw',
+  bc_timer_start: 'timer.start',
+  bc_timer_remaining: 'timer.remaining',
+  bc_timer_draw: 'timer.draw',
   bc_math_random: 'math.randomInt',
 }
 const operators: Record<string, string> = {
-  ADD: '+', MINUS: '-', MULTIPLY: '*', DIVIDE: '/', POWER: '**',
-  EQ: '===', NEQ: '!==', LT: '<', LTE: '<=', GT: '>', GTE: '>=', AND: '&&', OR: '||',
+  ADD: '+',
+  MINUS: '-',
+  MULTIPLY: '*',
+  DIVIDE: '/',
+  POWER: '**',
+  EQ: '===',
+  NEQ: '!==',
+  LT: '<',
+  LTE: '<=',
+  GT: '>',
+  GTE: '>=',
+  AND: '&&',
+  OR: '||',
 }
-const quote = (value: string) => JSON.stringify(value).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')
+const quote = (value: string) =>
+  JSON.stringify(value)
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029')
 
 export function generateProgram(workspace: Workspace, mode: DifficultyMode): GeneratedProgram {
   const labels = getMessages(mode).blocks
-  const program: GeneratedProgram = { code: '', spans: [], explanations: Object.create(null), diagnostics: [] }
-  const roots = workspace.getTopBlocks(true).filter(b => b.isEnabled())
+  const program: GeneratedProgram = {
+    code: '',
+    spans: [],
+    explanations: Object.create(null),
+    diagnostics: [],
+  }
+  const roots = workspace.getTopBlocks(true).filter((b) => b.isEnabled())
   const names = new Map<string, string>()
   const lines = ['']
-  const write = (s: string) => { lines[lines.length - 1] += s }
-  const line = (s = '') => { write(s); lines.push('') }
+  const write = (s: string) => {
+    lines[lines.length - 1] += s
+  }
+  const line = (s = '') => {
+    write(s)
+    lines.push('')
+  }
   const indent = (depth: number) => '  '.repeat(depth)
   const position = () => ({ startLine: lines.length, startCol: lines.at(-1)!.length + 1 })
 
   function mark(block: Block, start: ReturnType<typeof position>) {
     const [title, template, tryHint] = labels[block.type as keyof typeof labels]
     const summary = template.replace(/\{(\w+)\}/g, (_, key) =>
-      String(block.getInputTargetBlock(key)?.toString() ?? block.getFieldValue(key) ?? defaults[block.type]?.[key]))
+      String(
+        block.getInputTargetBlock(key)?.toString() ??
+          block.getFieldValue(key) ??
+          defaults[block.type]?.[key],
+      ),
+    )
     program.explanations[block.id] = { blockId: block.id, title, summary, tryHint }
-    program.spans.push({ blockId: block.id, ...start, endLine: lines.length, endCol: lines.at(-1)!.length + 1 })
+    program.spans.push({
+      blockId: block.id,
+      ...start,
+      endLine: lines.length,
+      endCol: lines.at(-1)!.length + 1,
+    })
   }
 
   for (const variable of workspace.getVariableMap().getAllVariables()) {
@@ -53,14 +104,27 @@ export function generateProgram(workspace: Workspace, mode: DifficultyMode): Gen
   // Write directly into the current line so nested expressions retain their own columns.
   function value(parent: Block, key: string, fallback = '0') {
     const b = parent.getInputTargetBlock(key)
-    if (!b?.isEnabled()) return write(String(parent.getFieldValue(key) ?? defaults[parent.type]?.[key] ?? fallback))
+    if (!b?.isEnabled())
+      return write(String(parent.getFieldValue(key) ?? defaults[parent.type]?.[key] ?? fallback))
     const start = position()
     switch (b.type) {
-      case 'math_number': write(String(b.getFieldValue('NUM'))); break
-      case 'text': write(field(b, 'TEXT')); break
-      case 'variables_get': write(variable(b)); break
-      case 'logic_boolean': write(String(b.getFieldValue('BOOL') === 'TRUE')); break
-      case 'logic_negate': write('!('); value(b, 'BOOL', 'false'); write(')'); break
+      case 'math_number':
+        write(String(b.getFieldValue('NUM')))
+        break
+      case 'text':
+        write(field(b, 'TEXT'))
+        break
+      case 'variables_get':
+        write(variable(b))
+        break
+      case 'logic_boolean':
+        write(String(b.getFieldValue('BOOL') === 'TRUE'))
+        break
+      case 'logic_negate':
+        write('!(')
+        value(b, 'BOOL', 'false')
+        write(')')
+        break
       case 'logic_compare':
       case 'logic_operation':
       case 'math_arithmetic': {
@@ -75,7 +139,11 @@ export function generateProgram(workspace: Workspace, mode: DifficultyMode): Gen
         break
       }
       case 'bc_input_pointer_pos':
-        write(b.getFieldValue('AXIS') === 'x' ? 'BaseCraft.input.pointerX()' : 'BaseCraft.input.pointerY()')
+        write(
+          b.getFieldValue('AXIS') === 'x'
+            ? 'BaseCraft.input.pointerX()'
+            : 'BaseCraft.input.pointerY()',
+        )
         break
       default:
         if (!calls[b.type]) {
@@ -108,7 +176,9 @@ export function generateProgram(workspace: Workspace, mode: DifficultyMode): Gen
       write(pad)
       const start = position()
       switch (b.type) {
-        case 'bc_draw_background': write('background(' + field(b, 'COLOR') + ');'); break
+        case 'bc_draw_background':
+          write('background(' + field(b, 'COLOR') + ');')
+          break
         case 'bc_draw_circle':
         case 'bc_draw_rect':
         case 'bc_draw_text':
@@ -119,11 +189,22 @@ export function generateProgram(workspace: Workspace, mode: DifficultyMode): Gen
             line(');')
           }
           write(pad + b.type.slice(8) + '(')
-          args(b, Object.keys(defaults[b.type]).filter(k => k !== 'SIZE' && k !== 'COLOR'))
+          args(
+            b,
+            Object.keys(defaults[b.type]).filter((k) => k !== 'SIZE' && k !== 'COLOR'),
+          )
           write(');')
           break
-        case 'variables_set': write(variable(b) + ' = '); value(b, 'VALUE'); write(';'); break
-        case 'math_change': write(variable(b) + ' += '); value(b, 'DELTA'); write(';'); break
+        case 'variables_set':
+          write(variable(b) + ' = ')
+          value(b, 'VALUE')
+          write(';')
+          break
+        case 'math_change':
+          write(variable(b) + ' += ')
+          value(b, 'DELTA')
+          write(';')
+          break
         case 'controls_if':
           for (let i = 0; b.getInput('IF' + i); i++) {
             write(i ? ' else if (' : 'if (')
@@ -180,7 +261,7 @@ export function generateProgram(workspace: Workspace, mode: DifficultyMode): Gen
 
   for (const name of ['setup', 'draw'] as const) {
     const type = `bc_event_${name}` as const
-    const events = roots.filter(b => b.type === type)
+    const events = roots.filter((b) => b.type === type)
     if (lines.length > 1) line()
     line('// ' + labels[type][0])
     const start = position()
@@ -193,7 +274,11 @@ export function generateProgram(workspace: Workspace, mode: DifficultyMode): Gen
         if (!key && b.type !== 'bc_event_pointer_pressed') continue
         write('  ')
         const callback = position()
-        line('BaseCraft.input.' + (key ? 'onKeyPressed(' + field(b, 'KEY') + ', ' : 'onPointerPressed(') + '() => {')
+        line(
+          'BaseCraft.input.' +
+            (key ? 'onKeyPressed(' + field(b, 'KEY') + ', ' : 'onPointerPressed(') +
+            '() => {',
+        )
         statements(b, 2)
         write('  });')
         mark(b, callback)

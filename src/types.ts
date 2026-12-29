@@ -41,8 +41,7 @@ export interface RuntimeError {
 }
 
 export type SpriteAppearance =
-  | { kind: 'preset'; presetId: string }
-  | { kind: 'emoji'; text: string }
+  { kind: 'preset'; presetId: string } | { kind: 'emoji'; text: string }
 
 export interface ProjectExportOptions {
   variant: 'cdn' | 'offline'

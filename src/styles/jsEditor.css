@@ -44,7 +44,9 @@
   padding: 8px 16px;
   border-radius: 999px;
   cursor: pointer;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
 }
 
 .bc-source-tab:hover {
@@ -109,7 +111,9 @@
   font-weight: 700;
   line-height: 1;
   cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease;
 }
 
 .bc-btn--js-reset:hover {
@@ -138,7 +142,9 @@
   line-height: 1;
   cursor: pointer;
   box-shadow: 0 2px 6px rgba(47, 123, 255, 0.4);
-  transition: background-color 0.15s ease, transform 0.1s ease;
+  transition:
+    background-color 0.15s ease,
+    transform 0.1s ease;
 }
 
 .bc-btn--js-back:hover {
@@ -172,7 +178,9 @@
   line-height: 1.6;
   tab-size: 2;
   resize: vertical;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
 }
 
 .bc-js-editor::placeholder {
@@ -226,7 +234,9 @@
   line-height: 1;
   cursor: pointer;
   box-shadow: 0 2px 6px rgba(47, 123, 255, 0.4);
-  transition: background-color 0.15s ease, transform 0.1s ease;
+  transition:
+    background-color 0.15s ease,
+    transform 0.1s ease;
 }
 
 .bc-btn--keep-draft:hover {
@@ -258,7 +268,9 @@
   font-weight: 800;
   line-height: 1;
   cursor: pointer;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
 }
 
 .bc-btn--discard-draft:hover {
@@ -285,7 +297,9 @@
   font-weight: 700;
   line-height: 1;
   cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease;
 }
 
 .bc-btn--cancel-return:hover {
@@ -338,7 +352,9 @@
   line-height: 1;
   cursor: pointer;
   box-shadow: 0 2px 6px rgba(23, 162, 196, 0.4);
-  transition: background-color 0.15s ease, transform 0.1s ease;
+  transition:
+    background-color 0.15s ease,
+    transform 0.1s ease;
 }
 
 .bc-btn--stepup-confirm:hover {
@@ -369,7 +385,9 @@
   font-weight: 700;
   line-height: 1;
   cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease;
 }
 
 .bc-btn--stepup-cancel:hover {

@@ -6,6 +6,8 @@ function setup() {
   const root = document.createElement('main')
   const handlers = {
     onModeChange: vi.fn(),
+    onOpenSamples: vi.fn(),
+    onOpenProject: vi.fn(),
     onEnterJsMode: vi.fn(),
     onJsDraftChange: vi.fn(),
     onResetJsFromBlocks: vi.fn(),
@@ -25,12 +27,39 @@ describe('BaseCraft shell', () => {
   it('mounts the workspace, preview and code viewer and removes them on disposal', () => {
     const { root, shell } = setup()
     expect(root.querySelector('header h1')?.textContent).toBe('BaseCraft')
-    expect(root.querySelectorAll('header button:disabled')).toHaveLength(3)
+    expect(root.querySelectorAll('header button:disabled')).toHaveLength(1)
     expect(root.querySelector('.bc-blockly-pane')?.contains(shell.blocklyContainer)).toBe(true)
     expect(root.querySelector('.bc-preview-pane')?.contains(shell.previewContainer)).toBe(true)
     expect(root.querySelector('.bc-code-lines')).toBeTruthy()
     shell.dispose()
     expect(root.childElementCount).toBe(0)
+  })
+
+  it('opens phase 3 actions, updates save status safely, and switches header labels', () => {
+    const { root, shell, handlers, button } = setup()
+
+    button('[data-action="samples"]').click()
+    button('[data-action="project"]').click()
+    expect(handlers.onOpenSamples).toHaveBeenCalledOnce()
+    expect(handlers.onOpenProject).toHaveBeenCalledOnce()
+    expect(button('[data-action="project"]').textContent).toBe('ほぞん・よみこみ')
+
+    const status = root.querySelector<HTMLElement>('.bc-save-status')!
+    shell.setSaveStatus('saving')
+    expect(status.hidden).toBe(false)
+    expect(status.textContent).toBe('ほぞんちゅう...')
+    expect(status.classList.contains('bc-save-status--saving')).toBe(true)
+
+    shell.setSaveStatus('saved')
+    expect(status.textContent).toBe('ほぞんずみ')
+    shell.setSaveStatus('error', '<img src=x onerror=alert(1)>')
+    expect(status.textContent).toBe('<img src=x onerror=alert(1)>')
+    expect(status.querySelector('img')).toBeNull()
+    expect(status.classList.contains('bc-save-status--error')).toBe(true)
+
+    shell.setMode('stepUp')
+    expect(button('[data-action="project"]').textContent).toBe('保存/読込')
+    expect(status.textContent).toBe('<img src=x onerror=alert(1)>')
   })
 
   it('dispatches actions and only reports user-initiated mode changes', () => {
@@ -70,7 +99,10 @@ describe('BaseCraft shell', () => {
     for (const text of ['せつめい', '移動', '進むよ', '速くしよう']) {
       expect(card.textContent).toContain(text)
     }
-    shell.setCode({ ...program, spans: [{ blockId, startLine: 1, startCol: 1, endLine: 3, endCol: 1 }] })
+    shell.setCode({
+      ...program,
+      spans: [{ blockId, startLine: 1, startCol: 1, endLine: 3, endCol: 1 }],
+    })
     expect(root.querySelectorAll('.bc-highlight')).toHaveLength(2)
     shell.highlightBlock(null)
     expect(card.hidden).toBe(true)
@@ -84,8 +116,14 @@ describe('BaseCraft shell', () => {
     const panel = root.querySelector<HTMLElement>('.bc-error-panel')!
     expect(panel.hidden).toBe(true)
     shell.showError({
-      phase: 'runtime', name: 'Error', rawMessage: payload, friendlyTitle: payload,
-      friendlyMessage: payload, hint: payload, line: 1, blockId: 'bad',
+      phase: 'runtime',
+      name: 'Error',
+      rawMessage: payload,
+      friendlyTitle: payload,
+      friendlyMessage: payload,
+      hint: payload,
+      line: 1,
+      blockId: 'bad',
     })
     expect(panel.hidden).toBe(false)
     expect(root.querySelector('img')).toBeNull()
@@ -123,7 +161,10 @@ it('JS タブと編集通知、差分がないときの即時復帰', () => {
   expect(button('.bc-confirm-banner').hidden).toBe(true)
 })
 
-it.each([['keep', 'keepDraft'], ['discard', 'discardDraft']])('差分確認で編集を続けた後に %s を選べる', (name, decision) => {
+it.each([
+  ['keep', 'keepDraft'],
+  ['discard', 'discardDraft'],
+])('差分確認で編集を続けた後に %s を選べる', (name, decision) => {
   const { shell, handlers, button } = setup()
   shell.setJsBridgeState(createJsBridgeState().updateJsDraft('draw()'))
   button('.bc-btn--js-back').click()

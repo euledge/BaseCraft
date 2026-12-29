@@ -1,14 +1,82 @@
 import './styles/main.css'
 import './styles/jsEditor.css'
-import type { DifficultyMode } from './types'
-import { countStepUpBlocksInState, createBlocklyWorkspace, getStarterWorkspaceState } from './blocks'
+import './styles/projectUi.css'
+import * as Blockly from 'blockly'
+import type { DifficultyMode, ProjectData } from './types'
+import {
+  countStepUpBlocksInState,
+  createBlocklyWorkspace,
+  getKnownBlockTypes,
+  getStarterWorkspaceState,
+} from './blocks'
 import { createPreviewController } from './runtime'
 import { createAppShell, createJsBridgeState, type JsBridgeSnapshot } from './ui'
 
-export function mountBaseCraft(root: HTMLElement) {
+import { SAMPLE_GAMES, cloneSampleWorkspace } from './samples'
+import { createProjectModals } from './ui/projectModals'
+import {
+  cloneProjectWithNewId,
+  createProjectData,
+  loadHighScores,
+  loadLastProjectFromStorage,
+  parseAndValidateProjectJson,
+  saveHighScore,
+  saveProjectToStorage,
+  serializeProjectJson,
+} from './ui/project'
+
+function browserStorage() {
+  try {
+    return window.localStorage
+  } catch {
+    return null
+  }
+}
+
+function validateProject(raw: string) {
+  const parsed = parseAndValidateProjectJson(raw, getKnownBlockTypes())
+  if (!parsed.ok) return parsed
+  const temporary = new Blockly.Workspace()
+  try {
+    Blockly.serialization.workspaces.load(structuredClone(parsed.project.workspace), temporary)
+    return parsed
+  } catch {
+    return { ok: false as const, reason: 'ブロックを読み込めませんでした' }
+  } finally {
+    temporary.dispose()
+  }
+}
+
+function downloadProject(project: ProjectData) {
+  const blob = new Blob([serializeProjectJson(project)], { type: 'application/json' })
+  const url = URL.createObjectURL(blob)
+  try {
+    const link = document.createElement('a')
+    const safeTitle = project.meta.title.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_')
+    link.download = safeTitle + '.basecraft.json'
+    link.href = url
+    link.click()
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
+export function mountBaseCraft(
+  root: HTMLElement,
+  { storage = browserStorage() }: { storage?: Storage | null } = {},
+) {
+  let disposed = false
+  let timer: number | undefined
   const jsBridge = createJsBridgeState()
   let lastRunCode: string | null = null
   const shell = createAppShell(root, {
+    onOpenSamples() {
+      modals.openSamples(SAMPLE_GAMES, currentProject.mode)
+    },
+    onOpenProject() {
+      modals.clearFeedback()
+      modals.openProject({ title: currentProject.meta.title, mode: currentProject.mode })
+    },
     onModeChange(mode) {
       if (mode === 'easy') {
         const count = countStepUpBlocksInState(workspace.save())
@@ -24,16 +92,20 @@ export function mountBaseCraft(root: HTMLElement) {
     onEnterJsMode(useExistingDraft) {
       refreshCode()
       switchSource(jsBridge.enterJsMode(useExistingDraft))
+      scheduleSave()
     },
     onJsDraftChange(code) {
       syncSource(jsBridge.updateJsDraft(code))
+      scheduleSave()
     },
     onResetJsFromBlocks() {
       syncSource(jsBridge.resetDraftFromBlocks())
+      scheduleSave()
     },
     needsReturnConfirmation: () => jsBridge.needsReturnConfirmation(),
     onReturnToBlocks(decision) {
       switchSource(jsBridge.returnToBlocks(decision))
+      scheduleSave()
     },
     onRun: run,
     onRestart: run,
@@ -45,16 +117,132 @@ export function mountBaseCraft(root: HTMLElement) {
     },
   })
   const workspace = createBlocklyWorkspace(shell.blocklyContainer)
-  const preview = createPreviewController(shell.previewContainer, {
-    onPhaseChange: shell.setPhase,
-    onError: shell.showError,
+  const stored = loadLastProjectFromStorage(storage)
+  const restored = stored && validateProject(serializeProjectJson(stored))
+  let currentProject = restored?.ok
+    ? restored.project
+    : createProjectData({
+        title: 'わたしのゲーム',
+        workspace: getStarterWorkspaceState(),
+      })
+  const preview = createPreviewController(
+    shell.previewContainer,
+    {
+      onPhaseChange: shell.setPhase,
+      onError: shell.showError,
+    },
+    {
+      getInitialHighScores: () => loadHighScores(storage, currentProject.meta.id),
+      onHighScoreUpdate(key, value) {
+        saveHighScore(storage, currentProject.meta.id, key, value)
+      },
+    },
+  )
+  const modals = createProjectModals(root, {
+    onSelectSample(sample) {
+      replaceProject(
+        createProjectData({
+          title: sample.title,
+          mode: sample.mode,
+          sourceMode: 'blocks',
+          workspace: cloneSampleWorkspace(sample),
+          jsSource: null,
+        }),
+      )
+    },
+    onTitleChange(title) {
+      currentProject.meta.title = title.trim().slice(0, 120) || currentProject.meta.title
+      scheduleSave()
+    },
+    onExportJson() {
+      try {
+        downloadProject(snapshotProject())
+        modals.showFeedback('ok', 'プロジェクトを書き出しました')
+      } catch {
+        modals.showFeedback('error', 'JSONを書き出せませんでした')
+      }
+    },
+    onImportJsonText(raw) {
+      if (disposed) return
+      const parsed = validateProject(raw)
+      if (!parsed.ok) {
+        modals.showFeedback('error', parsed.reason)
+        return
+      }
+      replaceProject(cloneProjectWithNewId(parsed.project))
+      modals.setTitle(currentProject.meta.title)
+      modals.setMode(currentProject.mode)
+      modals.showFeedback('ok', 'プロジェクトを読み込みました')
+    },
   })
+
+  function snapshotProject(): ProjectData {
+    const { sourceMode, jsDraft } = jsBridge.getSnapshot()
+    return {
+      ...currentProject,
+      meta: { ...currentProject.meta, updatedAt: new Date().toISOString() },
+      workspace: workspace.save(),
+      sourceMode,
+      jsSource: jsDraft,
+    }
+  }
+
+  function flushSave() {
+    if (timer === undefined) return
+    window.clearTimeout(timer)
+    timer = undefined
+    currentProject = snapshotProject()
+    const result = saveProjectToStorage(storage, currentProject)
+    if (result.ok) shell.setSaveStatus('saved')
+    else shell.setSaveStatus('error', result.message)
+  }
+
+  function scheduleSave() {
+    shell.setSaveStatus('saving')
+    window.clearTimeout(timer)
+    timer = window.setTimeout(flushSave, 500)
+  }
+
+  function onVisibilityChange() {
+    if (document.hidden) flushSave()
+  }
+
+  function replaceProject(project: ProjectData) {
+    flushSave()
+    preview.stop()
+    currentProject = project
+    restoreProject()
+    scheduleSave()
+  }
+
+  function restoreProject() {
+    lastRunCode = null
+    shell.showStepUpConfirm(null)
+    shell.showError(null)
+    shell.setPhase('idle')
+    workspace.setReadOnly(false)
+    Blockly.Events.disable()
+    try {
+      workspace.setMode(currentProject.mode)
+      workspace.load(currentProject.workspace)
+    } finally {
+      Blockly.Events.enable()
+    }
+    shell.setMode(currentProject.mode)
+    jsBridge.returnToBlocks('discardDraft')
+    refreshCode()
+    if (currentProject.jsSource !== null) jsBridge.updateJsDraft(currentProject.jsSource)
+    if (currentProject.sourceMode === 'blocks') jsBridge.returnToBlocks()
+    switchSource(jsBridge.getSnapshot())
+  }
 
   function applyMode(mode: DifficultyMode) {
     shell.showStepUpConfirm(null)
     workspace.setMode(mode)
     shell.setMode(mode)
+    currentProject.mode = mode
     refreshCode()
+    scheduleSave()
   }
 
   function syncSource(snapshot: JsBridgeSnapshot) {
@@ -82,27 +270,34 @@ export function mountBaseCraft(root: HTMLElement) {
     shell.showError(null)
     shell.setDirty(false)
     lastRunCode = snapshot.activeCode
-    preview.run(snapshot.activeCode, snapshot.sourceMode === 'blocks' ? latestProgram.spans : undefined)
+    preview.run(
+      snapshot.activeCode,
+      snapshot.sourceMode === 'blocks' ? latestProgram.spans : undefined,
+    )
   }
 
-  workspace.load(getStarterWorkspaceState())
-  refreshCode()
-  shell.setPhase('idle')
-  shell.setDirty(false)
+  restoreProject()
+  document.addEventListener('visibilitychange', onVisibilityChange)
+  window.addEventListener('pagehide', flushSave)
   const unsubscribeChange = workspace.onChange(() => {
     refreshCode()
+    scheduleSave()
   })
   const unsubscribeSelection = workspace.onSelectionChange(shell.highlightBlock)
-  const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(workspace.resize)
+  const observer =
+    typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(workspace.resize)
   observer?.observe(shell.blocklyContainer)
   window.addEventListener('resize', workspace.resize)
   workspace.resize()
 
-  let disposed = false
   return {
     dispose() {
       if (disposed) return
       disposed = true
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+      window.removeEventListener('pagehide', flushSave)
+      modals.dispose()
       observer?.disconnect()
       window.removeEventListener('resize', workspace.resize)
       unsubscribeChange()

@@ -14,6 +14,7 @@ function documentFor(runId: string) {
   const bootstrap = String.raw`(() => {
     const runId = "${runId}"
     const send = (type,payload) => parent.postMessage({version:1,runId,type,payload}, '*')
+    window.__bcReportHighScore = (key,value) => send('HIGH_SCORE_SET',{key,value})
     let game, active = false, finished = false, ticks = 0, start = 0
     const now = performance.now.bind(performance)
     let reset
@@ -23,7 +24,8 @@ function documentFor(runId: string) {
       finished = true
       clearTimeout(reset)
       clearInterval(heartbeat)
-      window.speechSynthesis?.cancel()
+      window.BaseCraft?.sound?.stopAll?.()
+      window.BaseCraft?.speech?.stop?.()
       document.querySelectorAll('audio,video').forEach(media => media.pause())
       game?.remove()
     }
@@ -62,6 +64,7 @@ function documentFor(runId: string) {
       if (m.type !== 'RUN' || active || typeof m.payload?.code !== 'string') return
       active = true
       try {
+        window.BaseCraft.highScore.__hydrate(m.payload.initialHighScores)
         const script = document.createElement('script')
         script.nonce = '${nonce}'
         script.textContent = m.payload.code + '\n//# sourceURL=basecraft-user.js'
@@ -80,7 +83,16 @@ function documentFor(runId: string) {
     <body>${script(bootstrap)}${script(p5Source)}${script(api)}</body>`
 }
 
-export function createPreviewController(container: HTMLElement, callbacks: RuntimeHostCallbacks): PreviewController {
+export interface PreviewControllerOptions {
+  getInitialHighScores?: () => Record<string, number>
+  onHighScoreUpdate?: (key: string, value: number) => void
+}
+
+export function createPreviewController(
+  container: HTMLElement,
+  callbacks: RuntimeHostCallbacks,
+  options?: PreviewControllerOptions,
+): PreviewController {
   let last: [string, readonly CodeSpan[]] | undefined
   let disposeRun: (() => void) | undefined
   let disposed = false
@@ -107,16 +119,34 @@ export function createPreviewController(container: HTMLElement, callbacks: Runti
       if (document.hidden) lastBeat = performance.now()
       if (performance.now() - lastBeat > 10000) {
         const loading = state === 'loading'
-        fail({phase: loading ? 'bootstrap' : 'timeout', name: 'TimeoutError', message: 'Preview unresponsive'})
+        fail({
+          phase: loading ? 'bootstrap' : 'timeout',
+          name: 'TimeoutError',
+          message: 'Preview unresponsive',
+        })
       }
     }, 1000)
     function receive(event: MessageEvent) {
       const m = event.data
-      if (state === 'stopped' || !event.source || event.source !== frame.contentWindow ||
-          m?.version !== 1 || m.runId !== runId) return
+      if (
+        state === 'stopped' ||
+        !event.source ||
+        event.source !== frame.contentWindow ||
+        m?.version !== 1 ||
+        m.runId !== runId
+      )
+        return
       if (m.type === 'READY' && state === 'loading') {
         state = 'sent'
-        frame.contentWindow?.postMessage({version:1, runId, type:'RUN', payload:{code:program.code}}, '*')
+        const initialHighScores = options?.getInitialHighScores?.() ?? {}
+        frame.contentWindow?.postMessage(
+          { version: 1, runId, type: 'RUN', payload: { code: program.code, initialHighScores } },
+          '*',
+        )
+      } else if (m.type === 'HIGH_SCORE_SET' && (state === 'sent' || state === 'running')) {
+        const { key, value } = m.payload ?? {}
+        if (typeof key === 'string' && key.length > 0 && key.length <= 64 && Number.isFinite(value))
+          options?.onHighScoreUpdate?.(key, value)
       } else if (m.type === 'STARTED' && state === 'sent') {
         state = 'running'
         lastBeat = performance.now()
@@ -126,13 +156,20 @@ export function createPreviewController(container: HTMLElement, callbacks: Runti
         if (now - lastBeat >= 250) lastBeat = now
       } else if (m.type === 'ERROR') {
         const p = m.payload
-        if (!['runtime','bootstrap','syntax','timeout'].includes(p?.phase) ||
-            typeof p.name !== 'string' || p.name.length > 100 ||
-            typeof p.message !== 'string' || p.message.length > 2048) return
+        if (
+          !['runtime', 'bootstrap', 'syntax', 'timeout'].includes(p?.phase) ||
+          typeof p.name !== 'string' ||
+          p.name.length > 100 ||
+          typeof p.message !== 'string' ||
+          p.message.length > 2048
+        )
+          return
         const line = Number.isSafeInteger(p.line) && p.line > 0 ? p.line : undefined
-        const column = line && Number.isSafeInteger(p.column) && p.column > 0
-          ? program.originalColumn(line,p.column) : undefined
-        fail({phase:p.phase, name:p.name, message:p.message, line, column})
+        const column =
+          line && Number.isSafeInteger(p.column) && p.column > 0
+            ? program.originalColumn(line, p.column)
+            : undefined
+        fail({ phase: p.phase, name: p.name, message: p.message, line, column })
       }
     }
     disposeRun = () => {
@@ -140,7 +177,7 @@ export function createPreviewController(container: HTMLElement, callbacks: Runti
       disposeRun = undefined
       window.removeEventListener('message', receive)
       window.clearInterval(watchdog)
-      frame.contentWindow?.postMessage({version:1,runId,type:'STOP'}, '*')
+      frame.contentWindow?.postMessage({ version: 1, runId, type: 'STOP' }, '*')
       frame.remove()
     }
     window.addEventListener('message', receive)
@@ -149,7 +186,9 @@ export function createPreviewController(container: HTMLElement, callbacks: Runti
   }
   return {
     run,
-    restart() { if (last) run(...last) },
+    restart() {
+      if (last) run(...last)
+    },
     stop() {
       if (disposed) return
       disposeRun?.()
@@ -159,6 +198,6 @@ export function createPreviewController(container: HTMLElement, callbacks: Runti
       disposed = true
       disposeRun?.()
       last = undefined
-    }
+    },
   }
 }

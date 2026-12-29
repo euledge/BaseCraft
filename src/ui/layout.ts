@@ -3,6 +3,8 @@ import type { DifficultyMode, GeneratedProgram, RuntimePhase, RuntimeError } fro
 
 export interface AppShellHandlers {
   onModeChange(mode: DifficultyMode): void
+  onOpenSamples?(): void
+  onOpenProject?(): void
   onEnterJsMode?(useExistingDraft?: boolean): void
   onJsDraftChange?(code: string): void
   onResetJsFromBlocks?(): void
@@ -19,6 +21,7 @@ export interface AppShell {
   readonly blocklyContainer: HTMLElement
   readonly previewContainer: HTMLElement
   setMode(mode: DifficultyMode): void
+  setSaveStatus(status: 'idle' | 'saving' | 'saved' | 'error', message?: string): void
   setJsBridgeState(snapshot: JsBridgeSnapshot): void
   showReturnConfirm(show: boolean): void
   showStepUpConfirm(count: number | null): void
@@ -85,7 +88,11 @@ const STEP_UP_LABELS: Labels = {
 
 /* ── DOM helpers ─────────────────────────────────────────── */
 
-function el(tag: string, attrs?: Record<string, string>, ...children: (Node | string)[]): HTMLElement {
+function el(
+  tag: string,
+  attrs?: Record<string, string>,
+  ...children: (Node | string)[]
+): HTMLElement {
   const node = document.createElement(tag)
   if (attrs) for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v)
   for (const c of children) node.append(c instanceof Node ? c : document.createTextNode(String(c)))
@@ -99,6 +106,8 @@ export function createAppShell(root: HTMLElement, handlers: AppShellHandlers): A
   let currentMode: DifficultyMode = 'easy'
   let currentPhase: RuntimePhase = 'idle'
   let activeBlockId: string | null = null
+  let currentSaveStatus: 'idle' | 'saving' | 'saved' | 'error' = 'idle'
+  let currentSaveMessage: string | undefined
 
   const labels = (): Labels => (currentMode === 'easy' ? EASY_LABELS : STEP_UP_LABELS)
 
@@ -111,19 +120,46 @@ export function createAppShell(root: HTMLElement, handlers: AppShellHandlers): A
   const modeToggle = el('button', { class: 'bc-mode-toggle', type: 'button' })
   modeToggle.textContent = labels().easyLabel
 
-  const phase2Placeholder = el('div', { class: 'bc-phase2-actions' })
-  const PH2_BUTTONS = [
-    { text: 'サンプル', title: 'Phase 2以降で追加予定' },
-    { text: '保存/読込', title: 'Phase 2以降で追加予定' },
-    { text: 'HTML書出', title: 'Phase 2以降で追加予定' },
-  ]
-  for (const btn of PH2_BUTTONS) {
-    const b = el('button', { type: 'button', class: 'bc-phase2-btn', disabled: '', title: btn.title })
-    b.textContent = btn.text
-    phase2Placeholder.append(b)
-  }
+  const saveStatus = el('span', { class: 'bc-save-status' })
+  saveStatus.hidden = true
 
-  header.append(headerTitle, modeToggle, phase2Placeholder)
+  const headerActions = el('div', { class: 'bc-header-actions' })
+
+  const samplesButton = el(
+    'button',
+    {
+      type: 'button',
+      class: 'bc-header-btn',
+      'data-action': 'samples',
+    },
+    'サンプル',
+  ) as HTMLButtonElement
+  samplesButton.addEventListener('click', () => handlers.onOpenSamples?.())
+
+  const projectButton = el(
+    'button',
+    {
+      type: 'button',
+      class: 'bc-header-btn',
+      'data-action': 'project',
+    },
+    'ほぞん・よみこみ',
+  ) as HTMLButtonElement
+  projectButton.addEventListener('click', () => handlers.onOpenProject?.())
+
+  const htmlButton = el(
+    'button',
+    {
+      type: 'button',
+      class: 'bc-phase2-btn',
+      disabled: '',
+      title: 'Phase 4で追加予定',
+    },
+    'HTML書出',
+  ) as HTMLButtonElement
+
+  headerActions.append(samplesButton, projectButton, htmlButton)
+  header.append(headerTitle, saveStatus, modeToggle, headerActions)
 
   // ── main grid ──
   const main = el('div', { class: 'bc-main' })
@@ -144,7 +180,11 @@ export function createAppShell(root: HTMLElement, handlers: AppShellHandlers): A
     { label: 'コード', key: 'code' as const },
   ]
   for (const t of TABS) {
-    const tb = el('button', { type: 'button', class: `bc-tab-btn bc-tab-btn--${t.key}`, 'data-tab': t.key })
+    const tb = el('button', {
+      type: 'button',
+      class: `bc-tab-btn bc-tab-btn--${t.key}`,
+      'data-tab': t.key,
+    })
     tb.textContent = t.label
     tabsNav.append(tb)
   }
@@ -154,9 +194,12 @@ export function createAppShell(root: HTMLElement, handlers: AppShellHandlers): A
     for (const b of tabsNav.querySelectorAll('.bc-tab-btn')) b.classList.remove('bc-active')
     btn.classList.add('bc-active')
     const tabKey = btn.getAttribute('data-tab')
-    blocklyPane.style.display = (tabKey === 'blockly' || !window.matchMedia('(min-width: 900px)').matches) ? '' : 'none'
-    previewPane.style.display = (tabKey === 'preview' || !window.matchMedia('(min-width: 900px)').matches) ? '' : 'none'
-    codeSection.style.display = (tabKey === 'code' || !window.matchMedia('(min-width: 900px)').matches) ? '' : 'none'
+    blocklyPane.style.display =
+      tabKey === 'blockly' || !window.matchMedia('(min-width: 900px)').matches ? '' : 'none'
+    previewPane.style.display =
+      tabKey === 'preview' || !window.matchMedia('(min-width: 900px)').matches ? '' : 'none'
+    codeSection.style.display =
+      tabKey === 'code' || !window.matchMedia('(min-width: 900px)').matches ? '' : 'none'
   })
 
   // ── preview pane ──
@@ -164,9 +207,21 @@ export function createAppShell(root: HTMLElement, handlers: AppShellHandlers): A
 
   // control bar
   const ctrlBar = el('div', { class: 'bc-ctrl-bar' })
-  const runBtn = el('button', { type: 'button', class: 'bc-btn bc-btn--run' }, labels().runLabel) as HTMLButtonElement
-  const stopBtn = el('button', { type: 'button', class: 'bc-btn bc-btn--stop' }, labels().stopLabel) as HTMLButtonElement
-  const restartBtn = el('button', { type: 'button', class: 'bc-btn bc-btn--restart' }, labels().restartLabel) as HTMLButtonElement
+  const runBtn = el(
+    'button',
+    { type: 'button', class: 'bc-btn bc-btn--run' },
+    labels().runLabel,
+  ) as HTMLButtonElement
+  const stopBtn = el(
+    'button',
+    { type: 'button', class: 'bc-btn bc-btn--stop' },
+    labels().stopLabel,
+  ) as HTMLButtonElement
+  const restartBtn = el(
+    'button',
+    { type: 'button', class: 'bc-btn bc-btn--restart' },
+    labels().restartLabel,
+  ) as HTMLButtonElement
   ctrlBar.append(runBtn, stopBtn, restartBtn)
 
   runBtn.addEventListener('click', () => handlers.onRun())
@@ -196,7 +251,14 @@ export function createAppShell(root: HTMLElement, handlers: AppShellHandlers): A
   const errorSourceLabel = el('summary', {}, labels().loadMore)
   const errorSourcePre = el('pre', { class: 'bc-error-source-code' })
 
-  errorPanel.append(errorFriendlyTitle, errorFriendlyMsg, errorHint, errorLineInfo, errorBlockBtn, errorSourceFold)
+  errorPanel.append(
+    errorFriendlyTitle,
+    errorFriendlyMsg,
+    errorHint,
+    errorLineInfo,
+    errorBlockBtn,
+    errorSourceFold,
+  )
   errorSourceFold.append(errorSourceLabel, errorSourcePre)
 
   errorBlockBtn.addEventListener('click', () => {
@@ -241,30 +303,59 @@ export function createAppShell(root: HTMLElement, handlers: AppShellHandlers): A
     handlers.onReturnToBlocks?.(decision)
   }
 
-  const viewTab = el('button', { type: 'button', class: 'bc-source-tab', 'data-source-tab': 'blocks' }, 'コードを見る')
+  const viewTab = el(
+    'button',
+    { type: 'button', class: 'bc-source-tab', 'data-source-tab': 'blocks' },
+    'コードを見る',
+  )
   const jsTab = el('button', { type: 'button', class: 'bc-source-tab', 'data-source-tab': 'js' })
   viewTab.addEventListener('click', requestReturn)
   jsTab.addEventListener('click', () => {
     if (!editing) handlers.onEnterJsMode?.()
   })
-  const codeHeader = el('div', { class: 'bc-code-header' }, codeTitle,
-    el('div', { class: 'bc-source-tabs' }, viewTab, jsTab))
-  const toolbar = el('div', { class: 'bc-js-toolbar' },
+  const codeHeader = el(
+    'div',
+    { class: 'bc-code-header' },
+    codeTitle,
+    el('div', { class: 'bc-source-tabs' }, viewTab, jsTab),
+  )
+  const toolbar = el(
+    'div',
+    { class: 'bc-js-toolbar' },
     el('span', { class: 'bc-js-badge' }, 'JS へんしゅうちゅう'),
     action('js-reset', 'ブロックから作り直す', () => handlers.onResetJsFromBlocks?.()),
-    action('js-back', 'ブロックへもどる', requestReturn))
-  const editor = el('textarea', { class: 'bc-js-editor', spellcheck: 'false', 'aria-label': 'JS 編集' }) as HTMLTextAreaElement
+    action('js-back', 'ブロックへもどる', requestReturn),
+  )
+  const editor = el('textarea', {
+    class: 'bc-js-editor',
+    spellcheck: 'false',
+    'aria-label': 'JS 編集',
+  }) as HTMLTextAreaElement
   editor.addEventListener('input', () => handlers.onJsDraftChange?.(editor.value))
-  const confirm = el('div', { class: 'bc-confirm-banner', hidden: '' },
+  const confirm = el(
+    'div',
+    { class: 'bc-confirm-banner', hidden: '' },
     el('p', { class: 'bc-confirm-text' }, 'JS の変更はブロックに反映されません'),
-    el('div', { class: 'bc-confirm-actions' },
+    el(
+      'div',
+      { class: 'bc-confirm-actions' },
       action('keep-draft', '下書きを残して戻る', () => finishReturn('keepDraft')),
       action('discard-draft', '下書きを捨てて戻る', () => finishReturn('discardDraft')),
       action('cancel-return', '編集を続ける', () => {
         showReturnConfirm(false)
         editor.focus()
-      })))
-  codeSection.append(codeHeader, toolbar, confirm, editor, noCodeMsg, codeLinesContainer, explainCard)
+      }),
+    ),
+  )
+  codeSection.append(
+    codeHeader,
+    toolbar,
+    confirm,
+    editor,
+    noCodeMsg,
+    codeLinesContainer,
+    explainCard,
+  )
 
   function showReturnConfirm(show: boolean) {
     confirm.hidden = !show
@@ -279,7 +370,9 @@ export function createAppShell(root: HTMLElement, handlers: AppShellHandlers): A
     toolbar.hidden = editor.hidden = !editing
     codeLinesContainer.hidden = editing
     noCodeMsg.hidden = editing || Boolean(currentProgram?.code)
-    dirtyBanner.textContent = editing ? 'JS が変わりました。もう一度実行してください' : labels().dirtyBanner
+    dirtyBanner.textContent = editing
+      ? 'JS が変わりました。もう一度実行してください'
+      : labels().dirtyBanner
   }
 
   function setJsBridgeState(snapshot: JsBridgeSnapshot) {
@@ -296,16 +389,25 @@ export function createAppShell(root: HTMLElement, handlers: AppShellHandlers): A
   }
 
   const noticeText = el('p', { class: 'bc-stepup-notice-text' })
-  const notice = el('div', { class: 'bc-stepup-notice', hidden: '' }, noticeText,
-    el('div', { class: 'bc-stepup-notice-actions' },
+  const notice = el(
+    'div',
+    { class: 'bc-stepup-notice', hidden: '' },
+    noticeText,
+    el(
+      'div',
+      { class: 'bc-stepup-notice-actions' },
       action('stepup-confirm', 'このまま かんたん へもどす', () => {
         showStepUpConfirm(null)
         handlers.onConfirmStepUpToEasy?.()
       }),
-      action('stepup-cancel', 'キャンセル', () => showStepUpConfirm(null))))
+      action('stepup-cancel', 'キャンセル', () => showStepUpConfirm(null)),
+    ),
+  )
   function showStepUpConfirm(count: number | null) {
     notice.hidden = !count
-    noticeText.textContent = count ? `ステップアップ専用ブロックが ${count} 件あります。そのまま動作・保存されます` : ''
+    noticeText.textContent = count
+      ? `ステップアップ専用ブロックが ${count} 件あります。そのまま動作・保存されます`
+      : ''
   }
   rightPane.append(previewPane, codeSection)
 
@@ -321,20 +423,28 @@ export function createAppShell(root: HTMLElement, handlers: AppShellHandlers): A
     runBtn.textContent = l.runLabel
     stopBtn.textContent = l.stopLabel
     restartBtn.textContent = l.restartLabel
+    projectButton.textContent = currentMode === 'easy' ? 'ほぞん・よみこみ' : '保存/読込'
     phaseBadge.textContent = phaseText(currentPhase)
     jsTab.textContent = currentMode === 'easy' ? 'JS へんしゅう' : 'JS 編集'
     syncSource()
+    updateSaveStatus(currentSaveStatus, currentSaveMessage)
   }
 
   function phaseText(phase: RuntimePhase): string {
     const l = labels()
     switch (phase) {
-      case 'idle': return l.readyBadge
-      case 'loading': return l.runningBadge
-      case 'running': return l.runningBadge
-      case 'stopped': return l.stoppedBadge
-      case 'error': return l.errorBadge
-      default: return ''
+      case 'idle':
+        return l.readyBadge
+      case 'loading':
+        return l.runningBadge
+      case 'running':
+        return l.runningBadge
+      case 'stopped':
+        return l.stoppedBadge
+      case 'error':
+        return l.errorBadge
+      default:
+        return ''
     }
   }
 
@@ -347,6 +457,32 @@ export function createAppShell(root: HTMLElement, handlers: AppShellHandlers): A
     syncLabels()
     if (activeBlockId) highlightBlock(activeBlockId)
     modeToggle.setAttribute('aria-pressed', String(mode === 'stepUp'))
+  }
+
+  const setSaveStatus = (status: 'idle' | 'saving' | 'saved' | 'error', message?: string): void => {
+    currentSaveStatus = status
+    currentSaveMessage = message
+    updateSaveStatus(status, message)
+  }
+
+  function updateSaveStatus(status: 'idle' | 'saving' | 'saved' | 'error', message?: string): void {
+    saveStatus.classList.remove('bc-save-status--saving', 'bc-save-status--error')
+    if (status === 'idle') {
+      saveStatus.hidden = true
+      saveStatus.textContent = ''
+      return
+    }
+
+    saveStatus.hidden = false
+    if (status === 'saving') {
+      saveStatus.classList.add('bc-save-status--saving')
+      saveStatus.textContent = currentMode === 'easy' ? 'ほぞんちゅう...' : '保存中...'
+    } else if (status === 'saved') {
+      saveStatus.textContent = currentMode === 'easy' ? 'ほぞんずみ' : '保存済み'
+    } else {
+      saveStatus.classList.add('bc-save-status--error')
+      saveStatus.textContent = message ?? 'ほぞんできませんでした'
+    }
   }
 
   let currentProgram: GeneratedProgram | null = null
@@ -374,13 +510,19 @@ export function createAppShell(root: HTMLElement, handlers: AppShellHandlers): A
     currentProgram = program
     noCodeMsg.hidden = editing || Boolean(program.code)
     const lines = program.code ? program.code.split(/\r?\n/) : []
-    codeLinesContainer.replaceChildren(...lines.map((text, index) => {
-      const number = String(index + 1)
-      const line = el('div', { class: 'bc-code-line', 'data-line': number })
-      line.textContent = text
-      return el('div', { class: 'bc-code-line-wrapper' },
-        el('span', { class: 'bc-line-no' }, number), line)
-    }))
+    codeLinesContainer.replaceChildren(
+      ...lines.map((text, index) => {
+        const number = String(index + 1)
+        const line = el('div', { class: 'bc-code-line', 'data-line': number })
+        line.textContent = text
+        return el(
+          'div',
+          { class: 'bc-code-line-wrapper' },
+          el('span', { class: 'bc-line-no' }, number),
+          line,
+        )
+      }),
+    )
     highlightBlock(activeBlockId)
   }
 
@@ -461,12 +603,17 @@ export function createAppShell(root: HTMLElement, handlers: AppShellHandlers): A
     errorSourcePre.textContent = error.rawMessage || ''
   }
 
-  const dispose = (): void => { header.remove(); notice.remove(); main.remove() }
+  const dispose = (): void => {
+    header.remove()
+    notice.remove()
+    main.remove()
+  }
 
   return {
     blocklyContainer,
     previewContainer: previewInner,
     setMode,
+    setSaveStatus,
     setJsBridgeState,
     showReturnConfirm,
     showStepUpConfirm,

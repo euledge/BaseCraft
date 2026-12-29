@@ -43,10 +43,11 @@
   --bc-radius: 12px;
 
   /* 日本語の丸ゴシック／可読性の高いフォント */
-  --bc-font: "Hiragino Maru Gothic ProN", "BIZ UDPGothic", "Yu Gothic UI",
-    "Yu Gothic", "Meiryo", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --bc-mono: "Consolas", "SFMono-Regular", "Menlo", "RocknR", "Courier New",
-    ui-monospace, monospace;
+  --bc-font:
+    "Hiragino Maru Gothic ProN", "BIZ UDPGothic", "Yu Gothic UI", "Yu Gothic", "Meiryo", system-ui,
+    -apple-system, "Segoe UI", sans-serif;
+  --bc-mono:
+    "Consolas", "SFMono-Regular", "Menlo", "RocknR", "Courier New", ui-monospace, monospace;
 }
 
 html,
@@ -110,7 +111,9 @@ body {
   font-weight: 700;
   cursor: pointer;
   box-shadow: 0 2px 4px rgb(0 0 0 / 0.2);
-  transition: transform 0.12s ease, box-shadow 0.12s ease;
+  transition:
+    transform 0.12s ease,
+    box-shadow 0.12s ease;
 }
 
 .bc-mode-toggle:hover {
@@ -172,7 +175,9 @@ body {
   font-size: 0.9rem;
   font-weight: 700;
   cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease;
+  transition:
+    background 0.12s ease,
+    color 0.12s ease;
 }
 
 .bc-tab-btn.bc-active {
@@ -263,7 +268,9 @@ body {
   font-weight: 700;
   cursor: pointer;
   box-shadow: 0 2px 3px rgb(0 0 0 / 0.15);
-  transition: transform 0.1s ease, filter 0.1s ease;
+  transition:
+    transform 0.1s ease,
+    filter 0.1s ease;
 }
 
 .bc-btn:hover {

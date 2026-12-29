@@ -9,32 +9,95 @@ import { defaults, outputs, STEP_UP_ONLY_BLOCK_TYPES } from './catalog'
 export { STEP_UP_ONLY_BLOCK_TYPES }
 
 const groups = {
-  event: 35, sprite: 270, collision: 310, input: 195, draw: 170, score: 120, timer: 60, basic: 220,
+  event: 35,
+  sprite: 270,
+  collision: 310,
+  input: 195,
+  draw: 170,
+  score: 120,
+  timer: 60,
+  webapi: 310,
+  basic: 220,
 }
-const basic = ['controls_if', 'controls_repeat_ext', 'controls_whileUntil', 'controls_for',
-  'math_number', 'text', 'logic_boolean', 'math_arithmetic', 'logic_compare', 'logic_operation', 'logic_negate']
+const basic = [
+  'controls_if',
+  'controls_repeat_ext',
+  'controls_whileUntil',
+  'controls_for',
+  'math_number',
+  'text',
+  'logic_boolean',
+  'math_arithmetic',
+  'logic_compare',
+  'logic_operation',
+  'logic_negate',
+]
+
+export function getKnownBlockTypes(): ReadonlySet<string> {
+  return new Set([
+    ...Object.keys(defaults),
+    ...basic,
+    'variables_get',
+    'variables_set',
+    'math_change',
+  ])
+}
+
 let defaultMode: DifficultyMode = 'easy'
 const modes = new WeakMap<Blockly.Workspace, DifficultyMode>()
 
 function groupFor(type: string) {
   const group = type.split('_')[1]
+  if (['sound', 'highscore', 'speech'].includes(group)) return 'webapi'
   return (group === 'math' ? 'basic' : group) as keyof typeof groups
 }
 
-function fieldFor(name: string, value: string, mode: DifficultyMode) {
+function fieldFor(type: string, name: string, value: string, mode: DifficultyMode) {
   const easy = mode === 'easy'
   switch (name) {
-    case 'PRESET': return new Blockly.FieldDropdown(DEFAULT_SPRITE_PRESETS.map(p =>
-      [easy ? p.labelEasy : p.labelStepUp, p.id] as [string, string]))
-    case 'KEY': return new Blockly.FieldDropdown([
-      ['←','ArrowLeft'], ['→','ArrowRight'], ['↑','ArrowUp'], ['↓','ArrowDown'], ['スペース','Space'],
-      ['A','a'], ['W','w'], ['S','s'], ['D','d'],
-    ])
-    case 'AXIS': return new Blockly.FieldDropdown([[easy ? 'よこ' : 'X','x'],[easy ? 'たて' : 'Y','y']])
-    case 'EDGE': return new Blockly.FieldDropdown([
-      ['どこか','any'], ['ひだり','left'], ['みぎ','right'], ['うえ','top'], ['した','bottom'],
-    ])
-    default: return new Blockly.FieldTextInput(value)
+    case 'PRESET':
+      return new Blockly.FieldDropdown(
+        DEFAULT_SPRITE_PRESETS.map(
+          (p) => [easy ? p.labelEasy : p.labelStepUp, p.id] as [string, string],
+        ),
+      )
+    case 'EFFECT':
+      return new Blockly.FieldDropdown([
+        ['コイン', 'coin'],
+        ['ジャンプ', 'jump'],
+        ['ヒット', 'hit'],
+        ['クリア', 'clear'],
+        ['ゲームオーバー', 'gameover'],
+        ['クリック', 'click'],
+      ])
+    case 'KEY':
+      if (type.startsWith('bc_highscore_')) return new Blockly.FieldTextInput(value)
+      return new Blockly.FieldDropdown([
+        ['←', 'ArrowLeft'],
+        ['→', 'ArrowRight'],
+        ['↑', 'ArrowUp'],
+        ['↓', 'ArrowDown'],
+        ['スペース', 'Space'],
+        ['A', 'a'],
+        ['W', 'w'],
+        ['S', 's'],
+        ['D', 'd'],
+      ])
+    case 'AXIS':
+      return new Blockly.FieldDropdown([
+        [easy ? 'よこ' : 'X', 'x'],
+        [easy ? 'たて' : 'Y', 'y'],
+      ])
+    case 'EDGE':
+      return new Blockly.FieldDropdown([
+        ['どこか', 'any'],
+        ['ひだり', 'left'],
+        ['みぎ', 'right'],
+        ['うえ', 'top'],
+        ['した', 'bottom'],
+      ])
+    default:
+      return new Blockly.FieldTextInput(value)
   }
 }
 
@@ -46,19 +109,22 @@ export function registerBaseCraftBlocks(mode: DifficultyMode) {
     const group = groupFor(type)
     Blockly.Blocks[type] = {
       init(this: Blockly.Block) {
-        const current = modes.get(this.workspace.getRootWorkspace() ?? this.workspace) ?? defaultMode
+        const current =
+          modes.get(this.workspace.getRootWorkspace() ?? this.workspace) ?? defaultMode
         const labels = getMessages(current)
         const star = current === 'easy' && STEP_UP_ONLY_BLOCK_TYPES.has(type) ? '[★] ' : ''
         this.setColour(groups[group])
         this.setInputsInline(true)
-        let row = this.appendDummyInput().appendField(star + labels.blocks[type as keyof typeof labels.blocks][0])
+        let row = this.appendDummyInput().appendField(
+          star + labels.blocks[type as keyof typeof labels.blocks][0],
+        )
         for (const [name, value] of Object.entries(params)) {
           const title = labels.fields[name as keyof typeof labels.fields]
           if (typeof value === 'number') {
             this.appendValueInput(name).setCheck('Number').appendField(title)
           } else {
             if (row !== this.inputList.at(-1)) row = this.appendDummyInput()
-            row.appendField(title).appendField(fieldFor(name, value, current), name)
+            row.appendField(title).appendField(fieldFor(type, name, value, current), name)
           }
         }
         if (group === 'event') this.appendStatementInput('DO')
@@ -79,7 +145,8 @@ function template(type: string) {
     if (typeof value === 'number') inputs[key] = shadow(value)
   }
   if (type === 'controls_repeat_ext') inputs.TIMES = shadow(5)
-  if (type === 'controls_for') Object.assign(inputs, { FROM: shadow(1), TO: shadow(10), BY: shadow(1) })
+  if (type === 'controls_for')
+    Object.assign(inputs, { FROM: shadow(1), TO: shadow(10), BY: shadow(1) })
   return { kind: 'block', type, inputs }
 }
 
@@ -88,12 +155,19 @@ export function buildToolbox(mode: DifficultyMode): Blockly.utils.toolbox.Toolbo
   return {
     kind: 'categoryToolbox',
     contents: [
-      ...Object.entries(groups).map(([group, colour]) => ({
-        kind: 'category', name: names[group as keyof typeof groups], colour: String(colour),
-        contents: [...Object.keys(defaults).filter(type => groupFor(type) === group),
-          ...(group === 'basic' ? basic : [])]
-          .filter(type => mode === 'stepUp' || !STEP_UP_ONLY_BLOCK_TYPES.has(type)).map(template),
-      })),
+      ...Object.entries(groups)
+        .map(([group, colour]) => ({
+          kind: 'category',
+          name: names[group as keyof typeof groups],
+          colour: String(colour),
+          contents: [
+            ...Object.keys(defaults).filter((type) => groupFor(type) === group),
+            ...(group === 'basic' ? basic : []),
+          ]
+            .filter((type) => mode === 'stepUp' || !STEP_UP_ONLY_BLOCK_TYPES.has(type))
+            .map(template),
+        }))
+        .filter((category) => category.contents.length > 0),
       { kind: 'category', name: names.variable, colour: '330', custom: 'VARIABLE' },
     ],
   }
@@ -113,24 +187,44 @@ function visit(state: Record<string, unknown>, fn: (block: StateBlock) => void) 
 
 export function countStepUpBlocksInState(state: Record<string, unknown>) {
   let count = 0
-  visit(state, block => { if (STEP_UP_ONLY_BLOCK_TYPES.has(block.type)) count++ })
+  visit(state, (block) => {
+    if (STEP_UP_ONLY_BLOCK_TYPES.has(block.type)) count++
+  })
   return count
 }
 
 export function getStarterWorkspaceState(): Record<string, unknown> {
   function event(type: string, y: number, command: string) {
     const { inputs } = template(command)
-    return { type, x: 24, y, inputs: { DO: { block: {
-      type: 'bc_draw_background', next: { block: { type: command, inputs } },
-    } } } }
+    return {
+      type,
+      x: 24,
+      y,
+      inputs: {
+        DO: {
+          block: {
+            type: 'bc_draw_background',
+            next: { block: { type: command, inputs } },
+          },
+        },
+      },
+    }
   }
-  return { blocks: { languageVersion: 0, blocks: [
-    event('bc_event_setup', 24, 'bc_sprite_create'),
-    event('bc_event_draw', 260, 'bc_draw_text'),
-  ] } }
+  return {
+    blocks: {
+      languageVersion: 0,
+      blocks: [
+        event('bc_event_setup', 24, 'bc_sprite_create'),
+        event('bc_event_draw', 260, 'bc_draw_text'),
+      ],
+    },
+  }
 }
 
-export function createBlocklyWorkspace(container: HTMLElement, initialMode: DifficultyMode = 'easy'): BlocklyWorkspaceController {
+export function createBlocklyWorkspace(
+  container: HTMLElement,
+  initialMode: DifficultyMode = 'easy',
+): BlocklyWorkspaceController {
   let mode = initialMode
   registerBaseCraftBlocks(mode)
   const workspace = Blockly.inject(container, { toolbox: buildToolbox(mode), scrollbars: true })
@@ -139,7 +233,7 @@ export function createBlocklyWorkspace(container: HTMLElement, initialMode: Diff
   const save = () => Blockly.serialization.workspaces.save(workspace)
   function load(state: Record<string, unknown>) {
     const copy = structuredClone(state)
-    visit(copy, block => {
+    visit(copy, (block) => {
       if (!Object.hasOwn(defaults, block.type)) return
       for (const [key, value] of Object.entries(block.fields ?? {})) {
         if (typeof defaults[block.type][key] !== 'number') continue
@@ -162,7 +256,8 @@ export function createBlocklyWorkspace(container: HTMLElement, initialMode: Diff
     return () => workspace.removeChangeListener(handler)
   }
   return {
-    save, load,
+    save,
+    load,
     generate: () => generateProgram(workspace, mode),
     setMode(next) {
       if (mode === next) return
@@ -177,13 +272,16 @@ export function createBlocklyWorkspace(container: HTMLElement, initialMode: Diff
       workspace.options.readOnly = value
       container.inert = value
     },
-    highlightBlock: id => workspace.highlightBlock(id),
-    onChange: listener => subscribe(event => {
-      if (!event.isUiEvent) listener()
-    }),
-    onSelectionChange: listener => subscribe(event => {
-      if (event.type === Blockly.Events.SELECTED) listener((event as Blockly.Events.Selected).newElementId ?? null)
-    }),
+    highlightBlock: (id) => workspace.highlightBlock(id),
+    onChange: (listener) =>
+      subscribe((event) => {
+        if (!event.isUiEvent) listener()
+      }),
+    onSelectionChange: (listener) =>
+      subscribe((event) => {
+        if (event.type === Blockly.Events.SELECTED)
+          listener((event as Blockly.Events.Selected).newElementId ?? null)
+      }),
     resize: () => Blockly.svgResize(workspace),
     dispose: () => workspace.dispose(),
   }
