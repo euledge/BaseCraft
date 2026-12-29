@@ -18,6 +18,14 @@ export function buildGameApiScript(spritePresets: readonly SpritePreset[]): stri
       text(value, x, y)
       pop()
     }
+    const ui = []
+    function flushUI() {
+      for (const args of ui.splice(0)) label(...args)
+    }
+    function queueLabel(...args) {
+      if (!ui.length) queueMicrotask(flushUI)
+      ui.push(args)
+    }
     function look(appearance) {
       const id = appearance?.kind === 'preset' ? appearance.presetId : appearance
       const preset = presets.get(id)
@@ -99,6 +107,7 @@ export function buildGameApiScript(spritePresets: readonly SpritePreset[]): stri
           if (img?.complete && img.naturalWidth) drawingContext.drawImage(img,x-size/2,y-size/2,size,size)
           else label(fallback,x,y,size,true)
         }
+        flushUI()
       }
     }
     const distance = (x,y,u,v) => Math.hypot(u-x,v-y)
@@ -109,13 +118,37 @@ export function buildGameApiScript(spritePresets: readonly SpritePreset[]): stri
     const held = new Set(), pressed = new Set()
     const keys = new Map(), pointers = new Set()
     let px = 0, py = 0, active = null
+    const virtual = new Map()
+    function isHeld(key) {
+      if (held.has(key)) return true
+      for (const source of virtual.values()) if (source.has(key)) return true
+      return false
+    }
+    function firePressed(key) {
+      pressed.add(key)
+      for (const handler of keys.get(key) ?? []) handler(key)
+      for (const handler of keys.get('any') ?? []) handler(key)
+    }
     function clearState() {
       held.clear()
+      virtual.clear()
       pressed.clear()
       active = null
     }
     const input = {
-      down: key => held.has(normalize(key)),
+      down: key => isHeld(normalize(key)),
+      setVirtualKey(key, isDown, sourceId) {
+        key = normalize(key)
+        const source = virtual.get(sourceId)
+        if (!isDown) {
+          if (source?.delete(key) && !source.size) virtual.delete(sourceId)
+          return
+        }
+        const wasDown = isHeld(key)
+        if (source) source.add(key)
+        else virtual.set(sourceId, new Set([key]))
+        if (!wasDown) firePressed(key)
+      },
       pressed: key => pressed.has(normalize(key)),
       onKeyPressed(key, handler) {
         key = normalize(key)
@@ -126,7 +159,7 @@ export function buildGameApiScript(spritePresets: readonly SpritePreset[]): stri
       pointerY: () => py,
       pointerDown: () => active !== null,
       onPointerPressed(handler) { pointers.add(handler) },
-      endFrame() { pressed.clear() },
+      endFrame() { flushUI(); pressed.clear() },
       reset() {
         clearState()
         keys.clear()
@@ -141,15 +174,15 @@ export function buildGameApiScript(spritePresets: readonly SpritePreset[]): stri
           e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return
       if (key === 'Space' || /^Arrow(Left|Right|Up|Down)$/.test(key)) e.preventDefault()
       if (e.type === 'keyup' || e.repeat || held.has(key)) return
+      const wasDown = isHeld(key)
       held.add(key)
-      pressed.add(key)
-      for (const handler of keys.get(key) ?? []) handler(key)
-      for (const handler of keys.get('any') ?? []) handler(key)
+      if (!wasDown) firePressed(key)
     }
     window.addEventListener('keydown', keyboard)
     window.addEventListener('keyup', keyboard)
     window.addEventListener('blur', clearState)
     function pointer(e) {
+      if (e.target?.closest?.('[data-bc-touchpad]')) return
       const id = e.pointerId ?? 0
       if (active !== null && active !== id) return
       if (e.type === 'pointercancel') { active = null; return }
@@ -258,14 +291,24 @@ export function buildGameApiScript(spritePresets: readonly SpritePreset[]): stri
 
     const scores = new Map()
     const scoreKey = key => String(key ?? '').replace(/[\x00-\x1f\x7f]/g,'').trim().slice(0,64) || 'best'
-    const storageKey = key => 'basecraft:standalone:score:' + key
+    const reportHighScore = typeof window.__bcReportHighScore === 'function' ? window.__bcReportHighScore : null
+    try { delete window.__bcReportHighScore } catch {}
+    const scope = typeof window.__bcStandaloneScope === 'string' && window.__bcStandaloneScope
+      ? window.__bcStandaloneScope : (location.pathname || 'default')
+    const storageKey = key => 'basecraft:standalone:score:' + scope + ':' + key
+    let warned = false
+    function storageDenied() {
+      if (warned) return
+      warned = true
+      showText('ハイスコアは ほぞんできないため、このページを ひらいている あいだだけ きろくします','')
+    }
     function readScore(key) {
-      if (!window.__bcReportHighScore) {
+      if (!reportHighScore) {
         try {
           const stored = window.localStorage.getItem(storageKey(key))
           if (stored !== null && Number.isFinite(+stored) && +stored > (scores.get(key) ?? -Infinity))
             scores.set(key,+stored)
-        } catch {}
+        } catch { storageDenied() }
       }
       return scores.get(key)
     }
@@ -284,9 +327,9 @@ export function buildGameApiScript(spritePresets: readonly SpritePreset[]): stri
         const old = readScore(key)
         if (old !== undefined && old >= value) return old
         scores.set(key,value)
-        if (window.__bcReportHighScore) window.__bcReportHighScore(key,value)
+        if (reportHighScore) reportHighScore(key,value)
         else {
-          try { window.localStorage.setItem(storageKey(key),String(value)) } catch {}
+          try { window.localStorage.setItem(storageKey(key),String(value)) } catch { storageDenied() }
         }
         return value
       }
@@ -299,12 +342,12 @@ export function buildGameApiScript(spritePresets: readonly SpritePreset[]): stri
       toast?.remove()
       toast = undefined
     }
-    function showText(text) {
+    function showText(text, prefix='文字でお知らせするよ　') {
       hideToast()
       toast = window.document.createElement('div')
       toast.setAttribute('role','status')
       toast.style.cssText = 'position:fixed;bottom:8px;left:5%;max-width:90%;background:#222;color:white;padding:8px;overflow-wrap:anywhere;pointer-events:none;z-index:9999'
-      toast.textContent = '文字でお知らせするよ　' + text
+      toast.textContent = prefix + text
       window.document.body.append(toast)
       hideTimer = setTimeout(hideToast,5000)
     }
@@ -361,12 +404,12 @@ export function buildGameApiScript(spritePresets: readonly SpritePreset[]): stri
         set(v) { points = number(v) },
         add(v) { points += number(v) },
         get: () => points,
-        draw: (x=10,y=20) => label('スコア ' + points,x,y)
+        draw: (x=10,y=20) => queueLabel('スコア ' + points,x,y)
       },
       timer: {
         start(seconds) { duration = Math.max(0,number(seconds)); started = performance.now() },
         remaining, elapsed,
-        draw: (x=10,y=45) => label('残り' + remaining() + '秒',x,y)
+        draw: (x=10,y=45) => queueLabel('残り' + remaining() + '秒',x,y)
       }
     }
   })();`

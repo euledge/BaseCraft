@@ -36,6 +36,7 @@ function bc(name: string, params: Record<string, string | Value> = {}): Block {
   const inputs: NonNullable<Block['inputs']> = {}
   for (const [key, value] of Object.entries({ ...defaults[type], ...params })) {
     if (typeof value === 'string') fields[key] = value
+    else if (type === 'bc_draw_text' && key === 'TEXT') inputs.TEXT_BLOCK = input(value)
     else inputs[key] = input(value)
   }
   return { type, fields, inputs }
@@ -54,7 +55,13 @@ function when(test: Block, yes: Block[], no?: Block[]): Block {
   return result
 }
 
-function workspace(setup: Block[], draw: Block[], variables: string[] = [], fire?: Block[]) {
+function workspace(
+  setup: Block[],
+  draw: Block[],
+  variables: string[] = [],
+  fire?: Block[],
+  pointerFire?: Block[],
+) {
   return {
     variables: variables.map((name) => ({ id: name, name })),
     blocks: {
@@ -75,6 +82,16 @@ function workspace(setup: Block[], draw: Block[], variables: string[] = [], fire
                 x: 640,
                 y: 24,
                 inputs: { DO: stack(fire) },
+              },
+            ]
+          : []),
+        ...(pointerFire
+          ? [
+              {
+                type: 'bc_event_pointer_pressed',
+                x: 640,
+                y: 120,
+                inputs: { DO: stack(pointerFire) },
               },
             ]
           : []),
@@ -109,16 +126,15 @@ function controls(NAME: string) {
     when(bc('input_key_down', { KEY: 'Arrow' + direction }), [bc('sprite_move', { NAME, DX, DY })])
   const moves = [arrow('Left', -5, 0), arrow('Right', 5, 0)]
   if (NAME === 'cat') moves.push(arrow('Up', 0, -5), arrow('Down', 0, 5))
-  if (NAME !== 'rocket')
-    moves.push(
-      when(bc('input_pointer_down'), [
-        bc('sprite_set_pos', {
-          NAME,
-          X: bc('input_pointer_pos'),
-          Y: NAME === 'cat' ? bc('input_pointer_pos', { AXIS: 'y' }) : 360,
-        }),
-      ]),
-    )
+  moves.push(
+    when(bc('input_pointer_down'), [
+      bc('sprite_set_pos', {
+        NAME,
+        X: bc('input_pointer_pos'),
+        Y: NAME === 'cat' ? bc('input_pointer_pos', { AXIS: 'y' }) : 360,
+      }),
+    ]),
+  )
   return [...moves, bc('sprite_clamp_edge', { NAME })]
 }
 
@@ -141,7 +157,7 @@ const apple = workspace(
         when(hit('basket', 'apple'), [bc('score_add'), reset('apple')]),
         when(edge('apple'), [reset('apple')]),
       ],
-      [label('おしまい！', 140)],
+      [label('おしまい！', 140, 200, 32)],
     ),
   ],
 )
@@ -170,10 +186,10 @@ const dodge = workspace(
               when(edge(name), [reset(name)]),
             ]),
           ],
-          [label('クリア！', 150)],
+          [label('クリア！', 150, 200, 32)],
         ),
       ],
-      [label('ゲームオーバー')],
+      [label('ゲームオーバー', 120, 200, 32)],
     ),
   ],
   ['ゲームオーバー'],
@@ -187,34 +203,32 @@ const shooter = workspace(
     create('target', 60, 100, 56),
     velocity(3),
     set('終了', 0),
+    set('最高点', bc('highscore_get', { KEY: 'best', DEFAULT: 0 })),
     bc('score_set'),
     bc('timer_start'),
   ],
   [
-    bc('score_draw'),
-    bc('timer_draw'),
-    // The score display is the only numeric label. Restore the live score immediately.
-    set('今回の点', bc('score_get')),
-    bc('score_set', { VALUE: bc('highscore_get') }),
-    label('最高', 124, 36, 16),
-    bc('score_draw', { X: 160 }),
-    bc('score_set', { VALUE: get('今回の点') }),
+    bc('score_draw', { X: 160, Y: 30 }),
+    bc('timer_draw', { X: 280, Y: 50 }),
+    label('最高', 10, 36, 16),
+    bc('draw_text', { TEXT: get('最高点'), X: 58, Y: 36, SIZE: 16 }),
     when(
       playing(),
       [
-        label('← → で移動　スペースで発射', 90, 300, 16),
+        label('← → か タッチで移動　スペースで発射', 48, 300, 14),
         ...controls('rocket'),
         bc('sprite_bounce_edge', { NAME: 'target' }),
         when(hit('ball', 'target'), [
           removeBall(),
           bc('sound_play', { EFFECT: 'hit' }),
           bc('score_add'),
-          bc('highscore_save', { VALUE: bc('score_get') }),
+          bc('highscore_save', { KEY: 'best', VALUE: bc('score_get') }),
+          set('最高点', bc('score_get')),
         ]),
         when(edge('ball', 'top'), [removeBall()]),
       ],
       [
-        label('タイムアップ！'),
+        label('タイムアップ！', 120, 200, 32),
         when(compare(get('終了'), 'EQ', 0), [
           set('終了', 1),
           velocity(0),
@@ -228,7 +242,14 @@ const shooter = workspace(
       ],
     ),
   ],
-  ['終了', '今回の点'],
+  ['終了', '最高点'],
+  [
+    when(playing(), [
+      create('ball', bc('sprite_get_pos', { NAME: 'rocket' }), 330, 16),
+      bc('sprite_set_velocity', { NAME: 'ball', VX: 0, VY: -8 }),
+      bc('sound_play', { EFFECT: 'jump' }),
+    ]),
+  ],
   [
     when(playing(), [
       create('ball', bc('sprite_get_pos', { NAME: 'rocket' }), 330, 16),

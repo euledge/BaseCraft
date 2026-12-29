@@ -128,8 +128,14 @@ export function generateProgram(workspace: Workspace, mode: DifficultyMode): Gen
       case 'logic_compare':
       case 'logic_operation':
       case 'math_arithmetic': {
-        const op = operators[b.getFieldValue('OP')]
+        const opName = b.getFieldValue('OP')
+        const op = Object.hasOwn(operators, opName) ? operators[opName] : undefined
         const missing = b.type === 'logic_operation' ? 'false' : '0'
+        if (!op) {
+          program.diagnostics.push('未対応の演算子 ' + opName)
+          write(missing)
+          break
+        }
         write(op === '**' ? '((' : '(')
         value(b, 'A', missing)
         if (op === '**') write(')')
@@ -158,7 +164,9 @@ export function generateProgram(workspace: Workspace, mode: DifficultyMode): Gen
   function args(b: Block, keys: string[]) {
     keys.forEach((key, i) => {
       if (i) write(', ')
-      if (key === 'PRESET') write('{ kind: "preset", presetId: ' + field(b, key) + ' }')
+      if (key === 'TEXT' && b.getInputTargetBlock('TEXT_BLOCK')?.isEnabled()) {
+        value(b, 'TEXT_BLOCK')
+      } else if (key === 'PRESET') write('{ kind: "preset", presetId: ' + field(b, key) + ' }')
       else if (typeof defaults[b.type][key] === 'number') value(b, key)
       else write(field(b, key))
     })
@@ -233,16 +241,36 @@ export function generateProgram(workspace: Workspace, mode: DifficultyMode): Gen
             line(until ? ')) {' : ') {')
           } else {
             const v = variable(b)
-            write('for (let ' + v + ' = ')
-            value(b, 'FROM')
-            write(', end = ')
+            line('{')
+            write(pad + '  const __bcEnd = ')
             value(b, 'TO')
-            write(', step = Number(')
+            line(';')
+            write(pad + '  const __bcStep = Number(')
             value(b, 'BY')
-            line(') || 1; step > 0 ? ' + v + ' <= end : ' + v + ' >= end; ' + v + ' += step) {')
+            line(') || 1;')
+            write(pad + '  ' + v + ' = ')
+            value(b, 'FROM')
+            line(';')
+            write(
+              pad +
+                '  for (; __bcStep > 0 ? ' +
+                v +
+                ' <= __bcEnd : ' +
+                v +
+                ' >= __bcEnd; ' +
+                v +
+                ' += __bcStep) {',
+            )
+            line()
           }
-          statements(b, depth + 1)
-          write(pad + '}')
+          statements(b, b.type === 'controls_for' ? depth + 2 : depth + 1)
+          if (b.type === 'controls_for') {
+            write(pad + '  }')
+            line()
+            write(pad + '}')
+          } else {
+            write(pad + '}')
+          }
           break
         }
         default:

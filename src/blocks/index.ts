@@ -122,6 +122,9 @@ export function registerBaseCraftBlocks(mode: DifficultyMode) {
           const title = labels.fields[name as keyof typeof labels.fields]
           if (typeof value === 'number') {
             this.appendValueInput(name).setCheck('Number').appendField(title)
+          } else if (type === 'bc_draw_text' && name === 'TEXT') {
+            row.appendField(title).appendField(fieldFor(type, name, value, current), name)
+            this.appendValueInput('TEXT_BLOCK')
           } else {
             if (row !== this.inputList.at(-1)) row = this.appendDummyInput()
             row.appendField(title).appendField(fieldFor(type, name, value, current), name)
@@ -178,8 +181,12 @@ function visit(state: Record<string, unknown>, fn: (block: StateBlock) => void) 
   function walk(block?: StateBlock) {
     if (!block) return
     fn(block)
-    for (const input of Object.values(block.inputs ?? {})) walk(input.block ?? input.shadow)
+    for (const input of Object.values(block.inputs ?? {})) {
+      walk(input.block)
+      walk(input.shadow)
+    }
     walk(block.next?.block)
+    walk(block.next?.shadow)
   }
   const roots = (state.blocks as { blocks?: StateBlock[] })?.blocks
   roots?.forEach(walk)
@@ -272,7 +279,10 @@ export function createBlocklyWorkspace(
       workspace.options.readOnly = value
       container.inert = value
     },
-    highlightBlock: (id) => workspace.highlightBlock(id),
+    highlightBlock: (id) => {
+      workspace.highlightBlock(id)
+      if (id) workspace.centerOnBlock?.(id)
+    },
     onChange: (listener) =>
       subscribe((event) => {
         if (!event.isUiEvent) listener()

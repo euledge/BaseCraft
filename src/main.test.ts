@@ -1,3 +1,4 @@
+import { encodeCodeBase64, P5_CDN_URL } from './exporter'
 import * as runtime from './runtime'
 import * as Blockly from 'blockly'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -29,6 +30,7 @@ afterEach(() => {
   root.remove()
   vi.useRealTimers()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 
 function click(selector: string) {
@@ -236,6 +238,7 @@ it('不正JSONでは実行中の作品を保持し、正常JSONは別IDで実行
     mode: 'stepUp',
     sourceMode: 'js',
     jsSource: '// imported',
+    exportOptions: { variant: 'offline', touchPad: false },
   })
   await importJson(JSON.stringify(project))
   expect(root.querySelector('.bc-project-feedback--ok')?.textContent).toContain('読み込みました')
@@ -245,5 +248,122 @@ it('不正JSONでは実行中の作品を保持し、正常JSONは別IDで実行
   const saved = loadLastProjectFromStorage(localStorage)!
   expect(saved.meta.id).not.toBe(project.meta.id)
   expect(saved.meta.title).toBe(project.meta.title)
+  expect(saved.exportOptions).toEqual(project.exportOptions)
   expect(saved.mode).toBe('stepUp')
+})
+
+async function downloadHtml() {
+  const create = vi.fn((_blob: Blob) => 'blob:game')
+  const revoke = vi.fn()
+  vi.stubGlobal(
+    'URL',
+    class extends URL {
+      static createObjectURL = create
+      static revokeObjectURL = revoke
+    },
+  )
+  const link = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    expect(this.isConnected).toBe(true)
+  })
+  vi.useFakeTimers()
+  click('.bc-btn--export-html')
+  expect(link.mock.instances[0]).toMatchObject({
+    isConnected: false,
+    download: 'わたしのゲーム.html',
+    href: 'blob:game',
+  })
+  expect(revoke).not.toHaveBeenCalled()
+  vi.advanceTimersByTime(1000)
+  vi.useRealTimers()
+  expect(revoke).toHaveBeenCalledWith('blob:game')
+  expect(root.textContent).toContain('HTMLファイルを書き出しました')
+  const blob = create.mock.calls[0][0]
+  expect(blob).toBeInstanceOf(Blob)
+  expect(blob.type).toContain('text/html')
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result))
+    reader.onerror = () => reject(reader.error)
+    reader.readAsText(blob)
+  })
+}
+
+it('HTML書出の設定を自動保存・復元し、最新ブロックをパッド付きオフライン版にする', async () => {
+  click('[data-action="export"]')
+  click('.bc-export-radio[value="offline"]')
+  click('.bc-export-checkbox')
+  await vi.waitFor(
+    () =>
+      expect(loadLastProjectFromStorage(localStorage)?.exportOptions).toEqual({
+        variant: 'offline',
+        touchPad: false,
+      }),
+    { timeout: 2000 },
+  )
+  remount()
+  click('[data-action="export"]')
+  expect(root.querySelector('.bc-export-radio:checked')).toHaveProperty('value', 'offline')
+  expect(root.querySelector('.bc-export-checkbox')).toHaveProperty('checked', false)
+  click('.bc-export-checkbox')
+  Blockly.getMainWorkspace()
+    .getBlocksByType('bc_draw_text', false)[0]
+    .setFieldValue('書出直前', 'TEXT')
+  const html = await downloadHtml()
+  expect(html).not.toContain(P5_CDN_URL)
+  expect(html).toContain('data-bc-touchpad="true"')
+  const encoded = html.match(/atob\('([A-Za-z0-9+/=]+)'\)/)![1]
+  expect(
+    new TextDecoder().decode(Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0))),
+  ).toContain('書出直前')
+  expect(loadLastProjectFromStorage(localStorage)?.exportOptions).toEqual({
+    variant: 'offline',
+    touchPad: true,
+  })
+})
+
+it('JS編集中は下書きをパッドなしのCDN版に書き出す', async () => {
+  const draft = 'function setup() { createCanvas(123, 456) }'
+  editDraft(draft)
+  click('[data-action="export"]')
+  click('.bc-export-radio[value="offline"]')
+  click('.bc-export-radio[value="cdn"]')
+  click('.bc-export-checkbox')
+  const html = await downloadHtml()
+  expect(html).toContain(P5_CDN_URL)
+  expect(html).not.toContain('data-bc-touchpad="true"')
+  expect(html).toContain(encodeCodeBase64(draft))
+  expect(loadLastProjectFromStorage(localStorage)?.exportOptions).toEqual({
+    variant: 'cdn',
+    touchPad: false,
+  })
+})
+
+it.each(['restart', 'run'])('実行中に停止を挟まず %s で再実行する', (action) => {
+  click('.bc-btn--run')
+  const frame = root.querySelector('iframe')!
+  const runId = frame.srcdoc.match(/const runId = "([^"]+)"/)![1]
+  for (const type of ['READY', 'STARTED']) {
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        source: frame.contentWindow,
+        data: { version: 1, runId, type },
+      }),
+    )
+  }
+  expect(root.querySelector('.bc-badge')?.textContent).toBe('じっこうちゅう')
+  click('.bc-btn--' + action)
+  expect(root.querySelector('iframe')).toBeTruthy()
+  expect(root.querySelector('iframe')).not.toBe(frame)
+})
+
+it('ステップアップでは構文エラーに例外名を表示する', () => {
+  click('.bc-mode-toggle')
+  click('[data-source-tab="js"]')
+  const editor = root.querySelector<HTMLTextAreaElement>('.bc-js-editor')!
+  editor.value = 'const ='
+  editor.dispatchEvent(new Event('input'))
+  click('.bc-btn--run')
+  expect(root.querySelector('.bc-error-title')?.textContent).toContain('（SyntaxError）')
 })

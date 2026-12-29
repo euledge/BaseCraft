@@ -1,19 +1,26 @@
 import p5Source from 'p5/lib/p5.min.js?raw'
 import { DEFAULT_SPRITE_PRESETS } from '../assets/sprites'
-import type { CodeSpan, PreviewController, RuntimeHostCallbacks } from '../types'
+import type { CodeSpan, DifficultyMode, PreviewController, RuntimeHostCallbacks } from '../types'
 import { translateRuntimeError } from './errorTranslator'
 import { instrumentUserCode } from './loopGuard'
 import { buildGameApiScript } from './gameApi'
 
 const api = buildGameApiScript(DEFAULT_SPRITE_PRESETS)
 
-function documentFor(runId: string) {
+function documentFor(runId: string, guardId: string) {
   const nonce = crypto.randomUUID().replaceAll('-', '')
   const script = (source: string) =>
     `<script nonce="${nonce}">${source.replace(/<\/script/gi, '<\\/script')}</script>`
   const bootstrap = String.raw`(() => {
+    const setTimeout = window.setTimeout.bind(window)
+    const clearTimeout = window.clearTimeout.bind(window)
+    const setInterval = window.setInterval.bind(window)
+    const clearInterval = window.clearInterval.bind(window)
+    const post = parent.postMessage.bind(parent)
+    document.currentScript?.remove()
+    const guardId = "${guardId}"
     const runId = "${runId}"
-    const send = (type,payload) => parent.postMessage({version:1,runId,type,payload}, '*')
+    const send = (type,payload) => post({version:1,runId,type,payload}, '*')
     window.__bcReportHighScore = (key,value) => send('HIGH_SCORE_SET',{key,value})
     let game, active = false, finished = false, ticks = 0, start = 0
     const now = performance.now.bind(performance)
@@ -45,7 +52,16 @@ function documentFor(runId: string) {
     }
     addEventListener('error', e => fail(e.error,e))
     addEventListener('unhandledrejection', e => fail(e.reason))
-    Object.defineProperty(window,'__bcLoopGuard',{value() {
+    let userScript
+    function removeScript(script) {
+      script.removeAttribute('nonce')
+      script.nonce = ''
+      script.remove()
+      userScript = undefined
+    }
+    Object.defineProperty(window, guardId, {writable:false, configurable:false, value() {
+      // Inline scripts execute synchronously during append. Strip credentials before user statements.
+      if (userScript) removeScript(userScript)
       if (!ticks) {
         start = now()
         reset = setTimeout(() => { ticks = 0 }, 0)
@@ -60,6 +76,7 @@ function documentFor(runId: string) {
     addEventListener('message', e => {
       const m = e.data
       if (finished || e.source !== parent || m?.version !== 1 || m.runId !== runId) return
+      e.stopImmediatePropagation()
       if (m.type === 'STOP') return stop()
       if (m.type !== 'RUN' || active || typeof m.payload?.code !== 'string') return
       active = true
@@ -68,7 +85,10 @@ function documentFor(runId: string) {
         const script = document.createElement('script')
         script.nonce = '${nonce}'
         script.textContent = m.payload.code + '\n//# sourceURL=basecraft-user.js'
+        document.querySelectorAll('script,meta[http-equiv]').forEach(node => node.remove())
+        userScript = script
         document.body.append(script)
+        if (userScript) removeScript(script)
         if (finished) return
         game = p5.instance || new p5()
         if (!finished) send('STARTED')
@@ -84,6 +104,7 @@ function documentFor(runId: string) {
 }
 
 export interface PreviewControllerOptions {
+  getMode?: () => DifficultyMode
   getInitialHighScores?: () => Record<string, number>
   onHighScoreUpdate?: (key: string, value: number) => void
 }
@@ -100,11 +121,12 @@ export function createPreviewController(
     if (disposed) return
     disposeRun?.()
     last = [code, spans]
-    const result = instrumentUserCode(code)
+    const guardId = '__bcLG_' + crypto.randomUUID().replaceAll('-', '')
+    const result = instrumentUserCode(code, guardId, true)
     function fail(raw: Parameters<typeof translateRuntimeError>[0]) {
       disposeRun?.()
       callbacks.onPhaseChange('error')
-      callbacks.onError(translateRuntimeError(raw, spans))
+      callbacks.onError(translateRuntimeError(raw, spans, options?.getMode?.()))
     }
     if (!result.ok) return fail(result.error)
     const program = result
@@ -112,7 +134,7 @@ export function createPreviewController(
     frame.title = 'ゲームプレビュー'
     frame.setAttribute('sandbox', 'allow-scripts')
     const runId = crypto.randomUUID()
-    frame.srcdoc = documentFor(runId)
+    frame.srcdoc = documentFor(runId, guardId)
     let state = 'loading'
     let lastBeat = performance.now()
     const watchdog = window.setInterval(() => {
@@ -126,6 +148,8 @@ export function createPreviewController(
         })
       }
     }, 1000)
+    const updates: number[] = []
+    let count = 0
     function receive(event: MessageEvent) {
       const m = event.data
       if (
@@ -145,8 +169,19 @@ export function createPreviewController(
         )
       } else if (m.type === 'HIGH_SCORE_SET' && (state === 'sent' || state === 'running')) {
         const { key, value } = m.payload ?? {}
-        if (typeof key === 'string' && key.length > 0 && key.length <= 64 && Number.isFinite(value))
+        if (
+          typeof key === 'string' &&
+          key.length > 0 &&
+          key.length <= 64 &&
+          Number.isFinite(value)
+        ) {
+          const now = performance.now()
+          while (updates.length && now - updates[0] >= 1000) updates.shift()
+          if (count >= 100 || updates.length >= 10) return
+          updates.push(now)
+          count++
           options?.onHighScoreUpdate?.(key, value)
+        }
       } else if (m.type === 'STARTED' && state === 'sent') {
         state = 'running'
         lastBeat = performance.now()

@@ -8,6 +8,7 @@ function setup() {
     onModeChange: vi.fn(),
     onOpenSamples: vi.fn(),
     onOpenProject: vi.fn(),
+    onOpenExport: vi.fn(),
     onEnterJsMode: vi.fn(),
     onJsDraftChange: vi.fn(),
     onResetJsFromBlocks: vi.fn(),
@@ -27,7 +28,7 @@ describe('BaseCraft shell', () => {
   it('mounts the workspace, preview and code viewer and removes them on disposal', () => {
     const { root, shell } = setup()
     expect(root.querySelector('header h1')?.textContent).toBe('BaseCraft')
-    expect(root.querySelectorAll('header button:disabled')).toHaveLength(1)
+    expect(root.querySelectorAll('header button:disabled')).toHaveLength(0)
     expect(root.querySelector('.bc-blockly-pane')?.contains(shell.blocklyContainer)).toBe(true)
     expect(root.querySelector('.bc-preview-pane')?.contains(shell.previewContainer)).toBe(true)
     expect(root.querySelector('.bc-code-lines')).toBeTruthy()
@@ -62,9 +63,25 @@ describe('BaseCraft shell', () => {
     expect(status.textContent).toBe('<img src=x onerror=alert(1)>')
   })
 
+  it('opens the HTML export modal and switches the export button label by mode', () => {
+    const { root, shell, handlers, button } = setup()
+    expect(button('[data-action="export"]').textContent).toBe('HTMLかきだし')
+    button('[data-action="export"]').click()
+    expect(handlers.onOpenExport).toHaveBeenCalledOnce()
+
+    shell.setMode('stepUp')
+    expect(button('[data-action="export"]').textContent).toBe('HTML書出')
+    button('[data-action="export"]').click()
+    expect(handlers.onOpenExport).toHaveBeenCalledTimes(2)
+
+    shell.setMode('easy')
+    expect(button('[data-action="export"]').textContent).toBe('HTMLかきだし')
+  })
+
   it('dispatches actions and only reports user-initiated mode changes', () => {
     const { shell, handlers, button } = setup()
     button('.bc-btn--run').click()
+    shell.setPhase('running')
     button('.bc-btn--stop').click()
     button('.bc-btn--restart').click()
     expect(handlers.onRun).toHaveBeenCalledTimes(1)
@@ -191,4 +208,93 @@ it('専用ブロックの件数を表示し、キャンセルと確定を区別�
   expect(handlers.onConfirmStepUpToEasy).toHaveBeenCalledOnce()
   shell.showStepUpConfirm(0)
   expect(notice.hidden).toBe(true)
+})
+
+it('初期タブとペインを同期し、狭幅の実行でプレビューへ移る', () => {
+  const { root, button } = setup()
+  const check = (key: string) => {
+    expect(root.querySelector('.bc-tab-btn.bc-active')).toBe(button(`[data-tab="${key}"]`))
+    expect([...root.querySelectorAll('.bc-pane.bc-active')]).toEqual([button(`.bc-${key}-pane`)])
+    for (const pane of root.querySelectorAll<HTMLElement>('.bc-pane'))
+      expect(pane.style.display).toBe('')
+  }
+  check('blockly')
+  expect(root.querySelector('.bc-ctrl-bar .bc-badge')).toBeTruthy()
+  expect(button('.bc-ctrl-bar').closest('.bc-pane')).toBeNull()
+  button('[data-tab="code"]').click()
+  check('code')
+  vi.stubGlobal('matchMedia', () => ({ matches: true }))
+  try {
+    button('.bc-btn--run').click()
+    check('preview')
+    button('[data-tab="blockly"]').click()
+    check('blockly')
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('各状態とエラー解除時に操作ボタンの有効状態を同期する', () => {
+  const { shell, button } = setup()
+  const disabled = () => ['run', 'stop', 'restart'].map((key) => button('.bc-btn--' + key).disabled)
+  expect(disabled()).toEqual([false, true, true])
+  shell.setPhase('loading')
+  expect(disabled()).toEqual([true, false, true])
+  shell.setPhase('running')
+  shell.showError(null)
+  expect(disabled()).toEqual([false, false, false])
+  shell.setPhase('stopped')
+  expect(disabled()).toEqual([false, true, false])
+  shell.setPhase('error')
+  expect(disabled()).toEqual([false, true, false])
+  shell.showError(null)
+  expect(disabled()).toEqual([false, true, false])
+})
+
+it('モードに合わせて通知とコード欄の表記を切り替える', () => {
+  const { shell, button } = setup()
+  const labels = () =>
+    [
+      '.bc-banner--dirty',
+      '.bc-code-title',
+      '[data-source-tab="blocks"]',
+      '.bc-js-badge',
+      '.bc-btn--js-reset',
+      '.bc-btn--js-back',
+    ].map((selector) => button(selector).textContent)
+  const easy = labels()
+  shell.setMode('stepUp')
+  expect(labels()).toEqual([
+    'ブロックが変更されました。もう一度「実行」を押してください',
+    'コードを表示',
+    'コードを見る',
+    'JS 編集中',
+    'ブロックから作り直す',
+    'ブロックへ戻る',
+  ])
+  shell.setMode('easy')
+  expect(labels()).toEqual(easy)
+})
+
+it('JS エラーからコードタブの該当行へ移動する', () => {
+  const { root, shell, button } = setup()
+  document.body.append(root)
+  try {
+    shell.setJsBridgeState(createJsBridgeState('first\nsecond\nthird').enterJsMode())
+    shell.showError({
+      phase: 'runtime',
+      name: 'Error',
+      rawMessage: 'bad',
+      friendlyTitle: 'error',
+      friendlyMessage: 'bad',
+      line: 2,
+    })
+    button('.bc-btn--error-jump').click()
+    const editor = root.querySelector('textarea')!
+    expect(document.activeElement).toBe(editor)
+    expect(editor.value.slice(editor.selectionStart, editor.selectionEnd)).toBe('second')
+    expect(root.querySelector('.bc-code-pane.bc-active')).toBeTruthy()
+  } finally {
+    root.remove()
+  }
 })

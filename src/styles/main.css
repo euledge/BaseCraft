@@ -98,19 +98,21 @@ body {
   white-space: nowrap;
 }
 
-/* モード切替ボタン（目立つ丸みボタン） */
+/* モード切替ボタン（ヘッダーボタンと同じ角丸） */
 .bc-mode-toggle {
   margin-left: auto;
-  padding: 8px 18px;
-  border: 0;
-  border-radius: 999px;
+  min-height: 42px;
+  padding: 9px 16px;
+  border: 2px solid rgb(255 255 255 / 0.82);
+  border-radius: 12px;
   background: #fff;
   color: var(--bc-blue-dark);
   font-family: inherit;
-  font-size: 0.95rem;
-  font-weight: 700;
+  font-size: 0.92rem;
+  font-weight: 800;
+  line-height: 1.2;
   cursor: pointer;
-  box-shadow: 0 2px 4px rgb(0 0 0 / 0.2);
+  box-shadow: 0 2px 5px rgb(21 101 192 / 0.18);
   transition:
     transform 0.12s ease,
     box-shadow 0.12s ease;
@@ -128,29 +130,6 @@ body {
 .bc-mode-toggle:focus-visible {
   outline: 3px solid rgb(255 255 255 / 0.8);
   outline-offset: 2px;
-}
-
-/* Phase 2 プレースホルダ（disabled 想定） */
-.bc-phase2-actions {
-  display: flex;
-  gap: 8px;
-}
-
-.bc-phase2-btn {
-  padding: 8px 14px;
-  border: 2px dashed rgb(255 255 255 / 0.7);
-  border-radius: 999px;
-  background: rgb(255 255 255 / 0.18);
-  color: rgb(255 255 255 / 0.85);
-  font-family: inherit;
-  font-size: 0.85rem;
-  font-weight: 700;
-  cursor: not-allowed;
-  opacity: 0.75;
-}
-
-.bc-phase2-btn:disabled {
-  opacity: 0.55;
 }
 
 /* ---------- タブ（狭幅用。PC 幅では非表示） ---------- */
@@ -228,7 +207,7 @@ body {
   gap: 12px;
   min-width: 0;
   padding: 12px 12px 12px 0;
-  overflow: hidden;
+  overflow-y: auto;
 }
 
 /* ---------- プレビュー操作バー & アクションボタン ---------- */
@@ -358,7 +337,7 @@ body {
 
 .bc-preview-inner {
   width: 100%;
-  max-width: 400px;
+  max-width: min(400px, 42vh);
   aspect-ratio: 1 / 1;
   background: #fff;
   border: 2px solid var(--bc-line);
@@ -376,8 +355,8 @@ body {
 /* ---------- コード表示 ---------- */
 
 .bc-code-pane {
-  flex: 1;
-  min-height: 0;
+  flex: 1 0 180px;
+  min-height: 180px;
   display: flex;
   flex-direction: column;
   background: var(--bc-card);
@@ -386,13 +365,19 @@ body {
   overflow: hidden;
 }
 
+.bc-code-pane:has(.bc-js-editor:not([hidden])) {
+  flex-basis: auto;
+}
+
+.bc-code-header {
+  flex-wrap: wrap;
+}
+
 .bc-code-title {
   margin: 0;
   padding: 10px 14px;
   font-size: 1rem;
   font-weight: 700;
-  background: #eef6fa;
-  border-bottom: 2px solid var(--bc-line);
   flex-shrink: 0;
 }
 
@@ -584,6 +569,7 @@ body {
 @media (max-width: 900px) {
   /* タブを表示してパネルを切り替える */
   .bc-tabs-nav {
+    order: -2;
     display: flex;
   }
 
@@ -591,6 +577,14 @@ body {
     flex-direction: column;
     overflow-y: auto;
     overflow-x: hidden;
+  }
+
+  .bc-ctrl-bar {
+    order: -1;
+  }
+
+  .bc-preview-inner {
+    max-width: min(400px, calc(100vw - 32px));
   }
 
   /* .bc-active のパネルのみ表示 */
@@ -611,6 +605,7 @@ body {
   .bc-blockly-pane {
     width: 100%;
     height: auto;
+    flex: 1;
     min-height: 340px;
     flex-shrink: 0;
   }
@@ -620,7 +615,7 @@ body {
   }
 
   .bc-code-pane {
-    flex: none;
+    flex: 1 0 auto;
   }
 
   .bc-code-lines {

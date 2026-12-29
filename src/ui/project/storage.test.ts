@@ -91,6 +91,69 @@ describe('project validation', () => {
       false,
     )
   })
+
+  it('rejects next.shadow unknown blocks and accepts 150 serial blocks', () => {
+    const serial = {
+      type: 'bc_draw_text',
+      next: { block: undefined as unknown },
+    } as Record<string, unknown>
+    let head: Record<string, unknown> = serial
+    for (let i = 1; i < 150; i++) {
+      const next = { type: 'bc_draw_text' } as Record<string, unknown>
+      head.next = { block: next }
+      head = next
+    }
+    const project = createProjectData({
+      workspace: { blocks: { languageVersion: 0, blocks: [serial] } },
+    })
+    expect(parseAndValidateProjectJson(JSON.stringify(project), new Set(['bc_draw_text'])).ok).toBe(
+      true,
+    )
+
+    const unknownShadow = createProjectData({
+      workspace: {
+        blocks: {
+          languageVersion: 0,
+          blocks: [{ type: 'bc_draw_text', next: { shadow: { type: 'unknown_type' } } }],
+        },
+      },
+    })
+    expect(
+      parseAndValidateProjectJson(JSON.stringify(unknownShadow), new Set(['bc_draw_text'])).ok,
+    ).toBe(false)
+  })
+
+  it('rejects 101 nested levels and dangerous or extra project fields', () => {
+    let nested: Record<string, unknown> = { type: 'bc_draw_text' }
+    for (let i = 0; i < 101; i++) {
+      nested = { type: 'controls_if', inputs: { IF0: { block: nested } } }
+    }
+    const deep = createProjectData({
+      workspace: { blocks: { languageVersion: 0, blocks: [nested] } },
+    })
+    expect(
+      parseAndValidateProjectJson(JSON.stringify(deep), new Set(['bc_draw_text', 'controls_if'])),
+    ).toEqual(expect.objectContaining({ ok: false }))
+
+    const dangerous = JSON.parse(JSON.stringify(validProject()))
+    dangerous.workspace = JSON.parse(
+      '{"blocks":{"languageVersion":0,"blocks":[{"type":"bc_draw_text"}],"__proto__":{"polluted":true}}}',
+    )
+    const result = parseAndValidateProjectJson(JSON.stringify(dangerous))
+    expect(result.ok).toBe(false)
+
+    const excess = JSON.parse(JSON.stringify(validProject()))
+    excess.meta.extra = 'remove'
+    excess.exportOptions.extra = 'remove'
+    excess.extraRoot = 'remove'
+    const cleaned = parseAndValidateProjectJson(JSON.stringify(excess))
+    expect(cleaned.ok).toBe(true)
+    if (cleaned.ok) {
+      expect(cleaned.project).not.toHaveProperty('extraRoot')
+      expect(cleaned.project.meta).not.toHaveProperty('extra')
+      expect(cleaned.project.exportOptions).not.toHaveProperty('extra')
+    }
+  })
 })
 
 describe('project storage', () => {

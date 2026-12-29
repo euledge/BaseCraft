@@ -236,28 +236,41 @@ Scratch のように最初から選べる**オリジナルのデフォルトキ�
 interface BaseCraftAPI {
   // スプライト操作
   sprites: {
-    create(name: string, x?: number, y?: number, spriteId?: string, size?: number): void
+    create(
+      name: string,
+      appearance: { kind: 'preset'; presetId: string } | { kind: 'emoji'; text: string },
+      x?: number,
+      y?: number,
+      size?: number,
+    ): void
     move(name: string, dx: number, dy: number): void
     setPos(name: string, x: number, y: number): void
+    getPos(name: string, axis: 'x' | 'y'): number
     getSize(name: string): number
     setSize(name: string, size: number): void
+    clampEdge(name: string): void
+    setVelocity(name: string, vx: number, vy: number): void
+    bounceEdge(name: string): void
     remove(name: string): void
   }
 
   // 当たり判定
   collision: {
     hit(spriteA: string, spriteB: string): boolean // 円判定
-    touchedEdge(name: string, direction: 'up' | 'down' | 'left' | 'right' | 'any'): boolean
+    touchesEdge(name: string, edge?: 'any' | 'left' | 'right' | 'top' | 'bottom'): boolean
     distance(x1: number, y1: number, x2: number, y2: number): number
-    nearby(spriteA: string, spriteB: string, threshold: number): boolean
+    isNear(x1: number, y1: number, x2: number, y2: number, threshold: number): boolean
   }
 
   // 入力
   input: {
     down(key: string): boolean
-    pressed(): boolean
+    pointerDown(): boolean
     pointerX(): number
     pointerY(): number
+    onKeyPressed(key: string, handler: () => void): void
+    onPointerPressed(handler: () => void): void
+    endFrame(): void
   }
 
   // スコア
@@ -290,8 +303,9 @@ interface BaseCraftAPI {
 
   // ハイスコア（localStorage 代理保存）
   highScore: {
-    set(key: string, value: number): void
-    get(key: string, defaultValue: number): number
+    get(key?: string, defaultValue?: number): number
+    save(key?: string, value?: number): number
+    set(key?: string, value?: number): number
   }
 }
 ```

@@ -1,3 +1,4 @@
+import { MAX_IMPORT_BYTES } from './project/validate.js'
 import type { DifficultyMode } from '../types.js'
 import type { SampleGame } from '../samples/index.js'
 import { getSpriteDataUri, getSpritePreset } from '../assets/sprites.js'
@@ -210,7 +211,9 @@ export function createProjectModals(
     importButton.addEventListener('click', () => fileInput.click())
     fileInput.addEventListener('change', () => {
       const file = fileInput.files?.[0]
-      if (file) {
+      if (file && file.size > MAX_IMPORT_BYTES) {
+        showFeedback('error', 'ファイルサイズが大きすぎます（2MB以下にしてください）')
+      } else if (file) {
         readFileText(file, (rawText) => handlers.onImportJsonText(rawText))
       }
       fileInput.value = ''

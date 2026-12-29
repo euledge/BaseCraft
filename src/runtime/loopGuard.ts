@@ -1,10 +1,22 @@
 import { parse, type Node } from 'acorn'
 
-type Statement = Node & { body?: Statement | Statement[]; directive?: string }
+type Statement = Node & {
+  body?: Statement | Statement[]
+  directive?: string
+  name?: string
+  property?: Statement
+  value?: unknown
+  arguments?: Statement[]
+  right?: Statement
+}
 
-export function instrumentUserCode(code: string) {
+export function instrumentUserCode(code: string, guardId = '__bcLoopGuard', guardEntry = false) {
   const edits: { offset: number; line: number; column: number; order: number; text: string }[] = []
-  const guard = 'window.__bcLoopGuard();'
+  const guard = guardId + '();'
+  function expression(node: Node) {
+    insert(node, '(' + guardId + '(),')
+    insert(node, ')', true)
+  }
   function insert(node: Node, text: string, end = false, delta = 0) {
     const key = end ? 'end' : 'start'
     const loc = node.loc![key]
@@ -18,6 +30,22 @@ export function instrumentUserCode(code: string) {
   }
   function visit(node: Statement) {
     const body = node.body
+    const property = node.property
+    if (
+      node.type === 'WithStatement' ||
+      (node.type === 'Identifier' && node.name === guardId) ||
+      property?.value === guardId ||
+      (node.type === 'CallExpression' && node.arguments?.[1]?.value === guardId)
+    ) {
+      throw Object.assign(new SyntaxError('Reserved loop guard or dynamic scope'), {
+        loc: node.loc?.start,
+      })
+    }
+    if (node.type === 'AssignmentPattern' && node.right) expression(node.right)
+    if (guardEntry && node.type === 'Program' && Array.isArray(body)) {
+      const first = body.find((s) => s.directive === undefined)
+      if (first) insert(first, guard)
+    }
     if (body && !Array.isArray(body)) {
       if (/^(While|DoWhile|For|ForIn|ForOf)Statement$/.test(node.type)) {
         if (body.type === 'BlockStatement') insert(body, guard, false, 1)
@@ -31,9 +59,10 @@ export function instrumentUserCode(code: string) {
         if (body.type === 'BlockStatement') {
           const first = Array.isArray(body.body) && body.body.find((s) => s.directive === undefined)
           if (first) insert(first, guard)
+          else if (Array.isArray(body.body) && !body.body.length) insert(body, guard, false, 1)
+          else insert(body, ';' + guard, true, -1)
         } else {
-          insert(body, '(window.__bcLoopGuard(),')
-          insert(body, ')', true)
+          expression(body)
         }
       }
     }
@@ -44,7 +73,7 @@ export function instrumentUserCode(code: string) {
     }
   }
   try {
-    visit(parse(code, { ecmaVersion: 'latest', locations: true }))
+    visit(parse(code, { ecmaVersion: 'latest', locations: true, preserveParens: true }))
   } catch (cause) {
     const error = cause as Error & { loc?: { line: number; column: number } }
     return {

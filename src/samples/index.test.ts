@@ -27,6 +27,12 @@ function compile(sample: SampleGame) {
 function run(sample: SampleGame) {
   let now = 0
   const window = new EventTarget()
+  Object.assign(window, {
+    localStorage: {
+      getItem: () => null,
+      setItem: () => undefined,
+    },
+  })
   const text = vi.fn()
   const createCanvas = vi.fn()
   const p5 = {
@@ -132,4 +138,16 @@ it('fires, saves and displays the best score, then announces once and stops', ()
   expect(game.sprites.getPos('target', 'x')).toBe(x)
   expect(game.sprites.get('ball')).toBeUndefined()
   expect(game.speech.say).toHaveBeenCalledTimes(1)
+})
+
+it('uses pointer/touch and variable-based high-score display in the target shooter', () => {
+  const sample = getSampleGame('target-shooter')!
+  const code = compile(sample)
+  expect(code).toContain('BaseCraft.input.pointerDown()')
+  expect(code).toContain('BaseCraft.input.pointerX()')
+  expect(code).toContain('BaseCraft.input.onPointerPressed')
+  expect(code).toContain('BaseCraft.highScore.get')
+  expect(code).toContain('BaseCraft.highScore.save')
+  expect(code).not.toContain('今回の点')
+  expect(code).not.toMatch(/highScore\.get\(\)[\s\S]*score\.set/)
 })

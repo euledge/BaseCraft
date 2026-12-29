@@ -227,7 +227,7 @@ it('retains advanced controls and sprites including nested inputs and migrates l
     expect(countStepUpBlocksInState(saved)).toBe(6)
     const code = controller.generate().code
     expect(code).toContain('BaseCraft.sprites.move("player", -7, 9);')
-    expect(code).toContain('step = Number(0) || 1')
+    expect(code).toContain('__bcStep = Number(0) || 1')
     parse(code, { ecmaVersion: 'latest' })
     controller.setMode('easy')
     expect(controller.save()).toEqual(saved)
@@ -262,6 +262,53 @@ it('generates every custom block with a mapped fragment and a Japanese explanati
     expect(fragment(p, b)).toBeTruthy()
     expect(p.explanations[b.id].summary).toMatch(/[ぁ-ん]/)
   }
+})
+
+it('uses a reassigned loop variable safely when FROM references it', () => {
+  const state = project({
+    type: 'bc_event_setup',
+    inputs: {
+      DO: input({
+        type: 'controls_for',
+        fields,
+        inputs: {
+          FROM: input({ type: 'variables_get', fields }),
+          TO: num(3),
+          BY: num(1),
+          DO: input({
+            type: 'bc_sprite_move',
+            fields: { DX: 1, DY: 0 },
+          }),
+        },
+      }),
+    },
+  })
+  Blockly.serialization.workspaces.load(state, workspace)
+  const code = generateProgram(workspace, 'stepUp').code
+  expect(code).not.toContain('for (let v0_class__')
+  expect(code).toContain('v0_class__ = v0_class__;')
+  expect(() => parse(code, { ecmaVersion: 'latest' })).not.toThrow()
+  expect(() => new Function(code)).not.toThrow()
+})
+
+it('counts step-up blocks in input and next block and shadow variants', () => {
+  const state = {
+    blocks: {
+      blocks: [
+        {
+          type: 'bc_sprite_move',
+          inputs: {
+            DX: { block: { type: 'bc_collision_near' }, shadow: { type: 'controls_for' } },
+          },
+          next: {
+            block: { type: 'controls_for' },
+            shadow: { type: 'bc_speech_say' },
+          },
+        },
+      ],
+    },
+  }
+  expect(countStepUpBlocksInState(state)).toBe(4)
 })
 
 it('offers Web API templates only in stepUp and recognizes saved block types', () => {

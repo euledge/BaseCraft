@@ -5,6 +5,7 @@ export interface AppShellHandlers {
   onModeChange(mode: DifficultyMode): void
   onOpenSamples?(): void
   onOpenProject?(): void
+  onOpenExport?(): void
   onEnterJsMode?(useExistingDraft?: boolean): void
   onJsDraftChange?(code: string): void
   onResetJsFromBlocks?(): void
@@ -64,7 +65,7 @@ const EASY_LABELS: Labels = {
   errorBadge: 'エラー',
   dirtyBanner: 'ブロックが かわったよ！もういちど じっこうしてね',
   loadMore: 'くわしくみる',
-  viewSource: 'コードを表示',
+  viewSource: 'コードをみる',
   explanationsTitle: 'せつめい',
   noCodeYet: 'まだコードがありません',
 }
@@ -79,8 +80,8 @@ const STEP_UP_LABELS: Labels = {
   runningBadge: '実行中',
   stoppedBadge: '停止',
   errorBadge: 'エラー',
-  dirtyBanner: 'ブロックが かわったよ！もういちど じっこうしてね',
-  loadMore: 'くわしくみる',
+  dirtyBanner: 'ブロックが変更されました。もう一度「実行」を押してください',
+  loadMore: '詳細を表示',
   viewSource: 'コードを表示',
   explanationsTitle: '解説',
   noCodeYet: 'まだコードがありません',
@@ -151,12 +152,12 @@ export function createAppShell(root: HTMLElement, handlers: AppShellHandlers): A
     'button',
     {
       type: 'button',
-      class: 'bc-phase2-btn',
-      disabled: '',
-      title: 'Phase 4で追加予定',
+      class: 'bc-header-btn',
+      'data-action': 'export',
     },
-    'HTML書出',
+    'HTMLかきだし',
   ) as HTMLButtonElement
+  htmlButton.addEventListener('click', () => handlers.onOpenExport?.())
 
   headerActions.append(samplesButton, projectButton, htmlButton)
   header.append(headerTitle, saveStatus, modeToggle, headerActions)
@@ -170,7 +171,7 @@ export function createAppShell(root: HTMLElement, handlers: AppShellHandlers): A
   blocklyPane.append(blocklyContainer)
 
   // right pane — preview + code
-  const rightPane = el('aside', { class: 'bc-pane bc-right-pane' })
+  const rightPane = el('aside', { class: 'bc-right-pane' })
 
   // tab switcher (narrow screens)
   const tabsNav = el('nav', { class: 'bc-tabs-nav' })
@@ -186,21 +187,23 @@ export function createAppShell(root: HTMLElement, handlers: AppShellHandlers): A
       'data-tab': t.key,
     })
     tb.textContent = t.label
+    tb.addEventListener('click', () => selectTab(t.key))
     tabsNav.append(tb)
   }
-  tabsNav.addEventListener('click', (e: Event) => {
-    const btn = e.target as HTMLElement | null
-    if (!btn || !btn.classList.contains('bc-tab-btn')) return
-    for (const b of tabsNav.querySelectorAll('.bc-tab-btn')) b.classList.remove('bc-active')
-    btn.classList.add('bc-active')
-    const tabKey = btn.getAttribute('data-tab')
-    blocklyPane.style.display =
-      tabKey === 'blockly' || !window.matchMedia('(min-width: 900px)').matches ? '' : 'none'
-    previewPane.style.display =
-      tabKey === 'preview' || !window.matchMedia('(min-width: 900px)').matches ? '' : 'none'
-    codeSection.style.display =
-      tabKey === 'code' || !window.matchMedia('(min-width: 900px)').matches ? '' : 'none'
-  })
+
+  function selectTab(key: (typeof TABS)[number]['key']) {
+    const panes = { blockly: blocklyPane, preview: previewPane, code: codeSection }
+    for (const tab of TABS) {
+      const selected = tab.key === key
+      tabsNav.querySelector(`[data-tab="${tab.key}"]`)!.classList.toggle('bc-active', selected)
+      panes[tab.key].classList.toggle('bc-active', selected)
+    }
+    window.dispatchEvent(new Event('resize'))
+  }
+
+  function showPreview() {
+    if (window.matchMedia?.('(max-width: 900px)').matches) selectTab('preview')
+  }
 
   // ── preview pane ──
   const previewPane = el('section', { class: 'bc-pane bc-preview-pane' })
@@ -224,9 +227,15 @@ export function createAppShell(root: HTMLElement, handlers: AppShellHandlers): A
   ) as HTMLButtonElement
   ctrlBar.append(runBtn, stopBtn, restartBtn)
 
-  runBtn.addEventListener('click', () => handlers.onRun())
+  runBtn.addEventListener('click', () => {
+    showPreview()
+    handlers.onRun()
+  })
   stopBtn.addEventListener('click', () => handlers.onStop())
-  restartBtn.addEventListener('click', () => handlers.onRestart())
+  restartBtn.addEventListener('click', () => {
+    showPreview()
+    handlers.onRestart()
+  })
 
   // phase badge
   const phaseBadge = el('span', { class: 'bc-badge' }, labels().readyBadge)
@@ -262,12 +271,22 @@ export function createAppShell(root: HTMLElement, handlers: AppShellHandlers): A
   errorSourceFold.append(errorSourceLabel, errorSourcePre)
 
   errorBlockBtn.addEventListener('click', () => {
-    if (activeError?.blockId && handlers.onErrorBlockSelect) {
+    if (editing && activeError?.line) {
+      const lines = editor.value.split('\n')
+      const index = activeError.line - 1
+      if (lines[index] === undefined) return
+      const start = lines.slice(0, index).join('\n').length + Number(index > 0)
+      selectTab('code')
+      editor.focus()
+      editor.setSelectionRange(start, start + lines[index].length)
+    } else if (activeError?.blockId && handlers.onErrorBlockSelect) {
+      selectTab('blockly')
       handlers.onErrorBlockSelect(activeError.blockId)
     }
   })
 
-  previewPane.append(ctrlBar, phaseBadge, dirtyBanner, previewContainer, errorPanel)
+  ctrlBar.append(phaseBadge)
+  previewPane.append(dirtyBanner, previewContainer, errorPanel)
 
   // ── code pane ──
   const codeSection = el('section', { class: 'bc-pane bc-code-pane' })
@@ -371,7 +390,9 @@ export function createAppShell(root: HTMLElement, handlers: AppShellHandlers): A
     codeLinesContainer.hidden = editing
     noCodeMsg.hidden = editing || Boolean(currentProgram?.code)
     dirtyBanner.textContent = editing
-      ? 'JS が変わりました。もう一度実行してください'
+      ? currentMode === 'easy'
+        ? 'JS が かわったよ！もういちど じっこうしてね'
+        : 'JS が変わりました。もう一度実行してください'
       : labels().dirtyBanner
   }
 
@@ -409,7 +430,8 @@ export function createAppShell(root: HTMLElement, handlers: AppShellHandlers): A
       ? `ステップアップ専用ブロックが ${count} 件あります。そのまま動作・保存されます`
       : ''
   }
-  rightPane.append(previewPane, codeSection)
+  rightPane.append(ctrlBar, previewPane, codeSection)
+  selectTab('blockly')
 
   // ── assemble main ──
   main.append(tabsNav, blocklyPane, rightPane)
@@ -424,7 +446,19 @@ export function createAppShell(root: HTMLElement, handlers: AppShellHandlers): A
     stopBtn.textContent = l.stopLabel
     restartBtn.textContent = l.restartLabel
     projectButton.textContent = currentMode === 'easy' ? 'ほぞん・よみこみ' : '保存/読込'
+    htmlButton.textContent = currentMode === 'easy' ? 'HTMLかきだし' : 'HTML書出'
     phaseBadge.textContent = phaseText(currentPhase)
+    const easy = currentMode === 'easy'
+    codeTitle.textContent = l.viewSource
+    viewTab.textContent = easy ? 'コードをみる' : 'コードを見る'
+    toolbar.querySelector('.bc-js-badge')!.textContent = easy ? 'JS へんしゅうちゅう' : 'JS 編集中'
+    toolbar.querySelector('.bc-btn--js-reset')!.textContent = easy
+      ? 'ブロックからつくりなおす'
+      : 'ブロックから作り直す'
+    toolbar.querySelector('.bc-btn--js-back')!.textContent = easy
+      ? 'ブロックへもどる'
+      : 'ブロックへ戻る'
+    errorSourceLabel.textContent = l.loadMore
     jsTab.textContent = currentMode === 'easy' ? 'JS へんしゅう' : 'JS 編集'
     syncSource()
     updateSaveStatus(currentSaveStatus, currentSaveMessage)
@@ -497,10 +531,11 @@ export function createAppShell(root: HTMLElement, handlers: AppShellHandlers): A
     currentPhase = phase
     phaseBadge.textContent = phaseText(phase)
     const isActive = phase === 'running' || phase === 'loading'
-    runBtn.disabled = isActive
-    stopBtn.disabled = !isActive && phase !== 'stopped'
-    restartBtn.disabled = isActive
+    runBtn.disabled = phase === 'loading'
+    stopBtn.disabled = !isActive
+    restartBtn.disabled = phase === 'idle' || phase === 'loading'
   }
+  setPhase('idle')
 
   const setDirty = (dirtyFlag: boolean): void => {
     dirtyBanner.hidden = !dirtyFlag
@@ -567,17 +602,12 @@ export function createAppShell(root: HTMLElement, handlers: AppShellHandlers): A
     if (!error) {
       errorPanel.hidden = true
       phaseBadge.classList.remove('bc-badge--error')
-      if (currentPhase === 'error') currentPhase = 'stopped'
-      phaseBadge.textContent = phaseText(currentPhase)
-      const isActive = currentPhase === 'running' || currentPhase === 'loading'
-      runBtn.disabled = isActive
-      stopBtn.disabled = !isActive && currentPhase !== 'stopped'
-      restartBtn.disabled = isActive
+      setPhase(currentPhase === 'error' ? 'stopped' : currentPhase)
       return
     }
 
     phaseBadge.classList.add('bc-badge--error')
-    phaseBadge.textContent = labels().errorBadge
+    setPhase('error')
     errorPanel.hidden = false
     errorSourceFold.removeAttribute('open')
     errorFriendlyTitle.textContent = error.friendlyTitle
@@ -594,7 +624,10 @@ export function createAppShell(root: HTMLElement, handlers: AppShellHandlers): A
     } else {
       errorLineInfo.style.display = 'none'
     }
-    if (error.blockId && handlers.onErrorBlockSelect) {
+    if (editing && error.line && error.line > 0) {
+      errorBlockBtn.style.display = ''
+      errorBlockBtn.textContent = '該当行へ移動'
+    } else if (error.blockId && handlers.onErrorBlockSelect) {
       errorBlockBtn.style.display = ''
       errorBlockBtn.textContent = '該当ブロックへ移動'
     } else {

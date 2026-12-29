@@ -1,8 +1,11 @@
 import './styles/main.css'
 import './styles/jsEditor.css'
 import './styles/projectUi.css'
+import './styles/exportModal.css'
+import { exportStandaloneHtml } from './exporter'
+import { createExportModal } from './ui/exportModal'
 import * as Blockly from 'blockly'
-import type { DifficultyMode, ProjectData } from './types'
+import type { DifficultyMode, ProjectData, ProjectExportOptions } from './types'
 import {
   countStepUpBlocksInState,
   createBlocklyWorkspace,
@@ -47,17 +50,18 @@ function validateProject(raw: string) {
   }
 }
 
-function downloadProject(project: ProjectData) {
-  const blob = new Blob([serializeProjectJson(project)], { type: 'application/json' })
+function downloadFile(blob: Blob, title: string, extension: string) {
   const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
   try {
-    const link = document.createElement('a')
-    const safeTitle = project.meta.title.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_')
-    link.download = safeTitle + '.basecraft.json'
+    const safeTitle = title.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_')
+    link.download = safeTitle + extension
     link.href = url
+    document.body.append(link)
     link.click()
   } finally {
-    URL.revokeObjectURL(url)
+    link.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
 }
 
@@ -70,6 +74,15 @@ export function mountBaseCraft(
   const jsBridge = createJsBridgeState()
   let lastRunCode: string | null = null
   const shell = createAppShell(root, {
+    onOpenExport() {
+      exportModal.clearFeedback()
+      exportModal.open({
+        mode: currentProject.mode,
+        sourceMode: jsBridge.getSnapshot().sourceMode,
+        title: currentProject.meta.title,
+        options: currentProject.exportOptions,
+      })
+    },
     onOpenSamples() {
       modals.openSamples(SAMPLE_GAMES, currentProject.mode)
     },
@@ -132,6 +145,7 @@ export function mountBaseCraft(
       onError: shell.showError,
     },
     {
+      getMode: () => currentProject.mode,
       getInitialHighScores: () => loadHighScores(storage, currentProject.meta.id),
       onHighScoreUpdate(key, value) {
         saveHighScore(storage, currentProject.meta.id, key, value)
@@ -156,7 +170,9 @@ export function mountBaseCraft(
     },
     onExportJson() {
       try {
-        downloadProject(snapshotProject())
+        const project = snapshotProject()
+        const blob = new Blob([serializeProjectJson(project)], { type: 'application/json' })
+        downloadFile(blob, project.meta.title, '.basecraft.json')
         modals.showFeedback('ok', 'プロジェクトを書き出しました')
       } catch {
         modals.showFeedback('error', 'JSONを書き出せませんでした')
@@ -173,6 +189,33 @@ export function mountBaseCraft(
       modals.setTitle(currentProject.meta.title)
       modals.setMode(currentProject.mode)
       modals.showFeedback('ok', 'プロジェクトを読み込みました')
+    },
+  })
+
+  function saveExportOptions(options: ProjectExportOptions) {
+    currentProject.exportOptions = { ...options }
+    scheduleSave()
+  }
+
+  const exportModal = createExportModal(root, {
+    onOptionsChange: saveExportOptions,
+    onDownload(options) {
+      try {
+        saveExportOptions(options)
+        flushSave()
+        const { sourceMode, activeCode } = jsBridge.getSnapshot()
+        const title = currentProject.meta.title
+        const blob = exportStandaloneHtml({
+          title,
+          code: sourceMode === 'blocks' ? refreshCode().code : activeCode,
+          variant: options.variant,
+          touchPad: options.touchPad,
+        })
+        downloadFile(blob, title, '.html')
+        exportModal.showFeedback('ok', 'HTMLファイルを書き出しました')
+      } catch {
+        exportModal.showFeedback('error', 'HTMLファイルを書き出せませんでした')
+      }
     },
   })
 
@@ -229,6 +272,7 @@ export function mountBaseCraft(
       Blockly.Events.enable()
     }
     shell.setMode(currentProject.mode)
+    exportModal.setMode(currentProject.mode)
     jsBridge.returnToBlocks('discardDraft')
     refreshCode()
     if (currentProject.jsSource !== null) jsBridge.updateJsDraft(currentProject.jsSource)
@@ -240,6 +284,7 @@ export function mountBaseCraft(
     shell.showStepUpConfirm(null)
     workspace.setMode(mode)
     shell.setMode(mode)
+    exportModal.setMode(mode)
     currentProject.mode = mode
     refreshCode()
     scheduleSave()
@@ -297,6 +342,7 @@ export function mountBaseCraft(
       window.clearTimeout(timer)
       document.removeEventListener('visibilitychange', onVisibilityChange)
       window.removeEventListener('pagehide', flushSave)
+      exportModal.dispose()
       modals.dispose()
       observer?.disconnect()
       window.removeEventListener('resize', workspace.resize)

@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { loadHighScores, saveHighScore, SCORE_KEY_PREFIX } from './scores.js'
+import {
+  loadHighScores,
+  saveHighScore,
+  SCORE_KEY_PREFIX,
+  MAX_SCORE_KEYS,
+  MAX_SCORE_BYTES,
+} from './scores.js'
 
 class MemoryStorage implements Storage {
   private readonly values = new Map<string, string>()
@@ -85,5 +91,25 @@ describe('high score storage', () => {
     } as unknown as Storage
 
     expect(saveHighScore(storage, 'project', 'alpha', 8)).toEqual({ alpha: 8 })
+  })
+
+  it('limits a project to 50 keys and rejects new keys at the 16 KiB limit', () => {
+    const storage = new MemoryStorage()
+    for (let i = 0; i < MAX_SCORE_KEYS; i++) {
+      saveHighScore(storage, 'project', `key${i}`, i + 1)
+    }
+    expect(Object.keys(loadHighScores(storage, 'project'))).toHaveLength(MAX_SCORE_KEYS)
+    expect(saveHighScore(storage, 'project', 'extra', 100)).toEqual(
+      loadHighScores(storage, 'project'),
+    )
+    expect(saveHighScore(storage, 'project', 'key49', 100)['key49']).toBe(100)
+
+    const bytes = new MemoryStorage()
+    bytes.setItem(
+      SCORE_KEY_PREFIX + 'project',
+      JSON.stringify(Object.fromEntries([['x'.repeat(64), '1'.repeat(MAX_SCORE_BYTES)]])),
+    )
+    expect(loadHighScores(bytes, 'project')).toEqual({})
+    expect(new TextEncoder().encode(JSON.stringify({ a: 1 })).length).toBeLessThan(MAX_SCORE_BYTES)
   })
 })

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { MAX_IMPORT_BYTES } from './project/validate.js'
 import { describe, expect, it, vi } from 'vitest'
 import { createProjectModals } from './projectModals.js'
 import { SAMPLE_GAMES } from '../samples/index.js'
@@ -88,4 +89,17 @@ describe('BaseCraft project modals', () => {
     modals.openSamples(SAMPLE_GAMES, 'easy')
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
   })
+})
+
+it('上限超過ならファイルを読み込まずにエラーを表示する', () => {
+  const { root, handlers, modals } = setup()
+  modals.openProject({ title: '作品', mode: 'easy' })
+  const input = root.querySelector('input[type="file"]')!
+  const file = { size: MAX_IMPORT_BYTES + 1, text: vi.fn() }
+  Object.defineProperty(input, 'files', { value: [file] })
+  input.dispatchEvent(new Event('change'))
+  expect(file.text).not.toHaveBeenCalled()
+  expect(handlers.onImportJsonText).not.toHaveBeenCalled()
+  expect(root.textContent).toContain('ファイルサイズが大きすぎます（2MB以下にしてください）')
+  root.remove()
 })

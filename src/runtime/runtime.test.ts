@@ -20,7 +20,7 @@ it('guards loops and functions without changing lines or directives', () => {
   )
   expect(() => new Function(result.code)).not.toThrow()
   const loop = instrumentUserCode('while(true);')
-  expect(loop.code).toContain('while(true){window.__bcLoopGuard();')
+  expect(loop.code).toContain('while(true){__bcLoopGuard();')
 })
 
 it('locates a syntax error before creating a frame', () => {
@@ -100,9 +100,18 @@ it('isolates runs and releases the frame and listeners', () => {
   const scripts = [...current().srcdoc.matchAll(/<script nonce="[^"]+">([\s\S]*?)<\/script>/g)]
   expect(scripts).toHaveLength(3)
   for (const match of scripts) new Function(match[1])
+  for (const part of [
+    'const setTimeout = window.setTimeout.bind(window)',
+    'document.currentScript?.remove()',
+    "script.removeAttribute('nonce')",
+    'Object.defineProperty(window, guardId',
+  ])
+    expect(scripts[0][1]).toContain(part)
+  const guard = current().srcdoc.match(/__bcLG_[a-f0-9]{32}/)![0]
   const stale = id()
   const old = current().contentWindow
   controller.restart()
+  expect(current().srcdoc).not.toContain(guard)
   const active = id()
   send('READY', active)
   send('STARTED', stale)
@@ -120,8 +129,8 @@ it('isolates runs and releases the frame and listeners', () => {
   host.remove()
 })
 
-function gameApi() {
-  const target = Object.assign(new EventTarget(), { document, width: 300, height: 200 })
+function gameApi(initial = {}) {
+  const target = Object.assign(new EventTarget(), { document, width: 300, height: 200 }, initial)
   const api = new Function(
     'window',
     buildGameApiScript(DEFAULT_SPRITE_PRESETS) + 'return window.BaseCraft',
@@ -306,9 +315,9 @@ it('schedules bounded voices and rests, closes audio and tolerates unavailable a
 })
 
 it('hydrates scores and reports only improvements to the parent', () => {
-  const { target, highScore } = gameApi()
   const report = vi.fn()
-  Object.assign(target, { __bcReportHighScore: report })
+  const { target, highScore } = gameApi({ __bcReportHighScore: report })
+  expect(target).not.toHaveProperty('__bcReportHighScore')
   highScore.__hydrate({ best: 9 })
   expect(highScore.save('best', 7)).toBe(9)
   expect(highScore.save('best', 10)).toBe(10)
@@ -321,12 +330,12 @@ it('hydrates scores and reports only improvements to the parent', () => {
 })
 
 it('keeps standalone scores when storage becomes inaccessible', () => {
-  const { target, highScore } = gameApi()
+  const { target, highScore } = gameApi({ __bcStandaloneScope: 'one' })
   const storage = { getItem: vi.fn(() => '-5'), setItem: vi.fn() }
   Object.assign(target, { localStorage: storage })
   expect(highScore.save('best', -7)).toBe(-5)
   highScore.save('best', -2)
-  expect(storage.setItem).toHaveBeenCalledWith('basecraft:standalone:score:best', '-2')
+  expect(storage.setItem).toHaveBeenCalledWith('basecraft:standalone:score:one:best', '-2')
   Object.defineProperty(target, 'localStorage', {
     get() {
       throw new DOMException('Denied', 'SecurityError')
@@ -335,6 +344,13 @@ it('keeps standalone scores when storage becomes inaccessible', () => {
   expect(highScore.get()).toBe(-2)
   highScore.save('best', 5)
   expect(highScore.get()).toBe(5)
+  const toast = document.querySelector('[role=status]')!
+  expect(toast.textContent).toBe(
+    'ハイスコアは ほぞんできないため、このページを ひらいている あいだだけ きろくします',
+  )
+  toast.remove()
+  highScore.get()
+  expect(document.querySelector('[role=status]')).toBeNull()
 })
 
 it('shows speech as plain text when unavailable and cancels Japanese speech', () => {
@@ -393,8 +409,15 @@ it('sends initial scores and accepts only valid updates from the active frame', 
     send('HIGH_SCORE_SET', valid, runId, window)
     for (const key of ['', null, 4, 'x'.repeat(65)]) send('HIGH_SCORE_SET', { key, value: 8 })
     for (const value of [NaN, Infinity, '8', null]) send('HIGH_SCORE_SET', { key: 'best', value })
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(0)
     send('HIGH_SCORE_SET', valid)
     expect(update).toHaveBeenCalledExactlyOnceWith('best', 8)
+    for (let i = 0; i <= 10; i++) {
+      clock.mockReturnValue(i * 1000)
+      for (let j = 0; j < 12; j++) send('HIGH_SCORE_SET', valid)
+      expect(update).toHaveBeenCalledTimes(Math.min(100, (i + 1) * 10))
+    }
+    clock.mockRestore()
   } finally {
     controller.dispose()
     host.remove()
@@ -416,4 +439,89 @@ it('handles autoplay rejection without leaving active sounds', async () => {
   await Promise.resolve()
   expect(resume).toHaveBeenCalledOnce()
   sound.stopAll()
+})
+
+it('guards shadowed window, defaults and expression bodies and maps columns', () => {
+  const source = 'function f(a = f()) {} const g = window => (missing(), 2)'
+  const result = instrumentUserCode(source, 'guard')
+  if (!result.ok) throw Error(result.error.message)
+  expect(result.code).toContain('a = (guard(),f())')
+  expect(result.code).toContain('{guard();}')
+  expect(result.code).toContain('window => (guard(),(missing(), 2))')
+  expect(result.originalColumn(1, result.code.indexOf('missing') + 1)).toBe(
+    source.indexOf('missing') + 1,
+  )
+  const guard = vi.fn()
+  const loop = instrumentUserCode('((window)=>{for(let i=0;i<2;i++) {}})({})', 'guard')
+  new Function('guard', loop.code!)(guard)
+  expect(guard).toHaveBeenCalledTimes(3)
+  for (const code of [
+    'let guard',
+    'function guard(){}',
+    'function f(guard){}',
+    'guard=0',
+    'delete guard',
+    'window.guard=0',
+    'window["guard"]=0',
+    'Object.defineProperty(window,"guard",{})',
+    'with({}){}',
+  ])
+    expect(instrumentUserCode(code, 'guard').ok).toBe(false)
+})
+
+it('draws UI over sprites and flushes remaining labels without sprites', async () => {
+  const text = vi.fn()
+  for (const key of ['push', 'pop', 'textSize', 'fill', 'noStroke', 'textAlign', 'LEFT', 'CENTER'])
+    vi.stubGlobal(key, vi.fn())
+  vi.stubGlobal('text', text)
+  try {
+    const { sprites, score, timer, input } = gameApi()
+    sprites.create('p', 'player', 1, 2, 20)
+    score.draw()
+    timer.draw()
+    expect(text).not.toHaveBeenCalled()
+    sprites.drawAll()
+    expect(text.mock.calls.map((call) => call[0])).toEqual([
+      'player',
+      'スコア 0',
+      expect.stringContaining('残り'),
+    ])
+    score.draw()
+    input.endFrame()
+    expect(text).toHaveBeenCalledTimes(4)
+    timer.draw()
+    await Promise.resolve()
+    expect(text).toHaveBeenCalledTimes(5)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('uses the path and warns once on standalone write failure', () => {
+  const setItem = vi.fn(() => {
+    throw Error()
+  })
+  const { highScore } = gameApi({ localStorage: { getItem: () => null, setItem } })
+  highScore.save('best', 1)
+  expect(setItem).toHaveBeenCalledWith(
+    'basecraft:standalone:score:' + location.pathname + ':best',
+    '1',
+  )
+  const toast = document.querySelector('[role=status]')!
+  expect(toast.textContent).toContain('ほぞんできない')
+  toast.remove()
+  highScore.save('best', 2)
+  expect(document.querySelector('[role=status]')).toBeNull()
+})
+
+it('includes exception names in stepUp mode', () => {
+  const onError = vi.fn()
+  const controller = createPreviewController(
+    document.createElement('div'),
+    { onError, onPhaseChange: vi.fn() },
+    { getMode: () => 'stepUp' },
+  )
+  controller.run('let = ;')
+  expect(onError.mock.calls[0][0].friendlyTitle).toContain('SyntaxError')
+  controller.dispose()
 })
