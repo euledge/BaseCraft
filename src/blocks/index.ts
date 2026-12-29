@@ -5,56 +5,82 @@ import { getMessages } from '../i18n/messages'
 import { generateProgram } from '../generators'
 import type { BlocklyWorkspaceController, DifficultyMode } from '../types'
 
-const groups = [
-  ['event', 35, ['bc_event_setup', 'bc_event_draw']],
-  ['sprite', 270, ['bc_sprite_create', 'bc_sprite_move']],
-  ['draw', 170, ['bc_draw_background', 'bc_draw_text']],
-] as const
+import { defaults, outputs, STEP_UP_ONLY_BLOCK_TYPES } from './catalog'
+export { STEP_UP_ONLY_BLOCK_TYPES }
 
-const defaults = {
-  bc_event_setup: {},
-  bc_event_draw: {},
-  bc_sprite_create: { NAME: 'player', PRESET: 'cat', X: 200, Y: 200, SIZE: 64 },
-  bc_sprite_move: { NAME: 'player', DX: 2, DY: 0 },
-  bc_draw_background: { COLOR: '#dff6ff' },
-  bc_draw_text: { TEXT: 'こんにちは！BaseCraft', X: 70, Y: 90, SIZE: 24, COLOR: '#24365e' },
+const groups = {
+  event: 35, sprite: 270, collision: 310, input: 195, draw: 170, score: 120, timer: 60, basic: 220,
 }
-
+const basic = ['controls_if', 'controls_repeat_ext', 'controls_whileUntil', 'controls_for',
+  'math_number', 'text', 'logic_boolean', 'math_arithmetic', 'logic_compare', 'logic_operation', 'logic_negate']
 let defaultMode: DifficultyMode = 'easy'
 const modes = new WeakMap<Blockly.Workspace, DifficultyMode>()
+
+function groupFor(type: string) {
+  const group = type.split('_')[1]
+  return (group === 'math' ? 'basic' : group) as keyof typeof groups
+}
+
+function fieldFor(name: string, value: string, mode: DifficultyMode) {
+  const easy = mode === 'easy'
+  switch (name) {
+    case 'PRESET': return new Blockly.FieldDropdown(DEFAULT_SPRITE_PRESETS.map(p =>
+      [easy ? p.labelEasy : p.labelStepUp, p.id] as [string, string]))
+    case 'KEY': return new Blockly.FieldDropdown([
+      ['←','ArrowLeft'], ['→','ArrowRight'], ['↑','ArrowUp'], ['↓','ArrowDown'], ['スペース','Space'],
+      ['A','a'], ['W','w'], ['S','s'], ['D','d'],
+    ])
+    case 'AXIS': return new Blockly.FieldDropdown([[easy ? 'よこ' : 'X','x'],[easy ? 'たて' : 'Y','y']])
+    case 'EDGE': return new Blockly.FieldDropdown([
+      ['どこか','any'], ['ひだり','left'], ['みぎ','right'], ['うえ','top'], ['した','bottom'],
+    ])
+    default: return new Blockly.FieldTextInput(value)
+  }
+}
 
 export function registerBaseCraftBlocks(mode: DifficultyMode) {
   defaultMode = mode
   const { default: _default, ...locale } = ja
   Blockly.setLocale(locale)
-  for (const [group, colour, types] of groups) {
-    for (const type of types) {
-      Blockly.Blocks[type] = {
-        init(this: Blockly.Block) {
-          const current = modes.get(this.workspace.getRootWorkspace() ?? this.workspace) ?? defaultMode
-          const labels = getMessages(current)
-          this.setColour(colour)
-          this.appendDummyInput().appendField(labels.blocks[type][0])
-          if (group === 'event') {
-            this.appendStatementInput('DO')
-            return
+  for (const [type, params] of Object.entries(defaults)) {
+    const group = groupFor(type)
+    Blockly.Blocks[type] = {
+      init(this: Blockly.Block) {
+        const current = modes.get(this.workspace.getRootWorkspace() ?? this.workspace) ?? defaultMode
+        const labels = getMessages(current)
+        const star = current === 'easy' && STEP_UP_ONLY_BLOCK_TYPES.has(type) ? '[★] ' : ''
+        this.setColour(groups[group])
+        this.setInputsInline(true)
+        let row = this.appendDummyInput().appendField(star + labels.blocks[type as keyof typeof labels.blocks][0])
+        for (const [name, value] of Object.entries(params)) {
+          const title = labels.fields[name as keyof typeof labels.fields]
+          if (typeof value === 'number') {
+            this.appendValueInput(name).setCheck('Number').appendField(title)
+          } else {
+            if (row !== this.inputList.at(-1)) row = this.appendDummyInput()
+            row.appendField(title).appendField(fieldFor(name, value, current), name)
           }
+        }
+        if (group === 'event') this.appendStatementInput('DO')
+        else if (outputs[type]) this.setOutput(true, outputs[type])
+        else {
           this.setPreviousStatement(true)
           this.setNextStatement(true)
-          const row = this.appendDummyInput()
-          for (const [name, value] of Object.entries(defaults[type])) {
-            const field = name === 'PRESET'
-              ? new Blockly.FieldDropdown(DEFAULT_SPRITE_PRESETS.map(p =>
-                  [current === 'easy' ? p.labelEasy : p.labelStepUp, p.id] as [string, string]))
-              : typeof value === 'number'
-                ? new Blockly.FieldNumber(value, name === 'SIZE' ? 1 : undefined)
-                : new Blockly.FieldTextInput(value)
-            row.appendField(labels.fields[name as keyof typeof labels.fields]).appendField(field, name)
-          }
-        },
-      }
+        }
+      },
     }
   }
+}
+
+const shadow = (NUM: number) => ({ shadow: { type: 'math_number', fields: { NUM } } })
+function template(type: string) {
+  const inputs: Record<string, ReturnType<typeof shadow>> = {}
+  for (const [key, value] of Object.entries(defaults[type] ?? {})) {
+    if (typeof value === 'number') inputs[key] = shadow(value)
+  }
+  if (type === 'controls_repeat_ext') inputs.TIMES = shadow(5)
+  if (type === 'controls_for') Object.assign(inputs, { FROM: shadow(1), TO: shadow(10), BY: shadow(1) })
+  return { kind: 'block', type, inputs }
 }
 
 export function buildToolbox(mode: DifficultyMode): Blockly.utils.toolbox.ToolboxDefinition {
@@ -62,25 +88,40 @@ export function buildToolbox(mode: DifficultyMode): Blockly.utils.toolbox.Toolbo
   return {
     kind: 'categoryToolbox',
     contents: [
-      ...groups.map(([group, colour, types]) => ({
-        kind: 'category', name: names[group], colour: String(colour),
-        contents: types.map(type => ({ kind: 'block', type })),
+      ...Object.entries(groups).map(([group, colour]) => ({
+        kind: 'category', name: names[group as keyof typeof groups], colour: String(colour),
+        contents: [...Object.keys(defaults).filter(type => groupFor(type) === group),
+          ...(group === 'basic' ? basic : [])]
+          .filter(type => mode === 'stepUp' || !STEP_UP_ONLY_BLOCK_TYPES.has(type)).map(template),
       })),
-      { kind: 'category', name: names.basic, colour: '220', contents: [
-        { kind: 'block', type: 'controls_repeat_ext', inputs: {
-          TIMES: { shadow: { type: 'math_number', fields: { NUM: 5 } } },
-        } },
-        { kind: 'block', type: 'math_number' },
-        { kind: 'block', type: 'text' },
-      ] },
+      { kind: 'category', name: names.variable, colour: '330', custom: 'VARIABLE' },
     ],
   }
 }
 
+type StateBlock = Blockly.serialization.blocks.State
+function visit(state: Record<string, unknown>, fn: (block: StateBlock) => void) {
+  function walk(block?: StateBlock) {
+    if (!block) return
+    fn(block)
+    for (const input of Object.values(block.inputs ?? {})) walk(input.block ?? input.shadow)
+    walk(block.next?.block)
+  }
+  const roots = (state.blocks as { blocks?: StateBlock[] })?.blocks
+  roots?.forEach(walk)
+}
+
+export function countStepUpBlocksInState(state: Record<string, unknown>) {
+  let count = 0
+  visit(state, block => { if (STEP_UP_ONLY_BLOCK_TYPES.has(block.type)) count++ })
+  return count
+}
+
 export function getStarterWorkspaceState(): Record<string, unknown> {
-  function event(type: string, y: number, command: keyof typeof defaults) {
+  function event(type: string, y: number, command: string) {
+    const { inputs } = template(command)
     return { type, x: 24, y, inputs: { DO: { block: {
-      type: 'bc_draw_background', next: { block: { type: command, fields: { ...defaults[command] } } },
+      type: 'bc_draw_background', next: { block: { type: command, inputs } },
     } } } }
   }
   return { blocks: { languageVersion: 0, blocks: [
@@ -96,7 +137,26 @@ export function createBlocklyWorkspace(container: HTMLElement, initialMode: Diff
   modes.set(workspace, mode)
   workspace.addChangeListener(Blockly.Events.disableOrphans)
   const save = () => Blockly.serialization.workspaces.save(workspace)
-  const load = (state: Record<string, unknown>) => Blockly.serialization.workspaces.load(state, workspace)
+  function load(state: Record<string, unknown>) {
+    const copy = structuredClone(state)
+    visit(copy, block => {
+      if (!Object.hasOwn(defaults, block.type)) return
+      for (const [key, value] of Object.entries(block.fields ?? {})) {
+        if (typeof defaults[block.type][key] !== 'number') continue
+        block.inputs ??= {}
+        block.inputs[key] ??= shadow(Number(value))
+        delete block.fields![key]
+      }
+    })
+    Blockly.serialization.workspaces.load(copy, workspace)
+    if (mode === 'easy') {
+      for (const block of workspace.getAllBlocks(false)) {
+        if (STEP_UP_ONLY_BLOCK_TYPES.has(block.type) && block.type.startsWith('controls_')) {
+          block.inputList[0].insertFieldAt(0, '[★]')
+        }
+      }
+    }
+  }
   function subscribe(handler: (event: Blockly.Events.Abstract) => void) {
     workspace.addChangeListener(handler)
     return () => workspace.removeChangeListener(handler)

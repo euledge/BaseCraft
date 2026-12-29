@@ -1,3 +1,6 @@
+import { defaults, outputs } from '../blocks/catalog'
+import { parse } from 'acorn'
+import { countStepUpBlocksInState, STEP_UP_ONLY_BLOCK_TYPES } from '../blocks'
 import * as Blockly from 'blockly'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import { createBlocklyWorkspace, buildToolbox, getStarterWorkspaceState, registerBaseCraftBlocks } from '../blocks'
@@ -22,12 +25,12 @@ const find = (type: string) => workspace.getBlocksByType(type, false)[0]
 
 it('generates the starter and maps commands and functions exactly', () => {
   const p = generateProgram(workspace, 'easy')
-  expect(p.spans).toHaveLength(6)
+  expect(p.spans).toHaveLength(12)
   expect(fragment(p, find('bc_event_setup'))).toBe([
     'function setup() {', '  createCanvas(400, 400);', '  background("#dff6ff");',
     '  BaseCraft.sprites.create("player", { kind: "preset", presetId: "cat" }, 200, 200, 64);', '}',
   ].join('\n'))
-  expect(fragment(p, find('bc_event_draw'))).toMatch(/^function draw\(\) \{[\s\S]*  BaseCraft.sprites.drawAll\(\);\n}$/)
+  expect(fragment(p, find('bc_event_draw'))).toMatch(/^function draw\(\) \{[\s\S]*  BaseCraft.sprites.drawAll\(\);\n  BaseCraft.input.endFrame\(\);\n}$/)
   expect(fragment(p, find('bc_draw_text'))).toBe('fill("#24365e");\n  textSize(24);\n  text("こんにちは！BaseCraft", 70, 90);')
   for (const block of workspace.getAllBlocks(false)) {
     expect(p.explanations[block.id].tryHint).toBeTruthy()
@@ -89,5 +92,121 @@ it('changes the injected workspace mode without losing the project', () => {
     controller.dispose()
     canvas.mockRestore()
     container.remove()
+  }
+})
+
+type State = Blockly.serialization.blocks.State
+const input = (block: State) => ({ block })
+const num = (NUM: number) => input({ type: 'math_number', fields: { NUM } })
+const variableState = { id: 'id', name: 'class !' }
+const fields = { VAR: { id: variableState.id } }
+function project(...blocks: State[]) {
+  return { variables: [variableState], blocks: { languageVersion: 0, blocks } }
+}
+
+it('generates a game with callbacks, variables and exact nested spans', () => {
+  const move = {
+    type: 'bc_sprite_move',
+    inputs: {
+      DX: input({ type: 'bc_math_random', inputs: { MIN: num(1), MAX: num(5) } }),
+      DY: num(0),
+    },
+  }
+  const branch = {
+    type: 'controls_if', extraState: { hasElse: true },
+    inputs: {
+      IF0: input({ type: 'bc_collision_hit' }),
+      DO0: input({ type: 'bc_score_add', inputs: { DELTA: input({ type: 'variables_get', fields }) } }),
+      ELSE: input({ type: 'bc_timer_draw' }),
+    },
+  }
+  const state = project(
+    { type: 'bc_event_setup', inputs: { DO: input({
+      type: 'variables_set', fields, inputs: { VALUE: num(10) }, next: input({ type: 'bc_timer_start' }),
+    }) } },
+    { type: 'bc_event_key_pressed', fields: { KEY: 'Space' }, inputs: { DO: input(move) } },
+    { type: 'bc_event_pointer_pressed', inputs: { DO: input({ type: 'math_change', fields, inputs: { DELTA: num(1) } }) } },
+    { type: 'bc_event_draw', inputs: { DO: input(branch) } },
+  )
+  Blockly.serialization.workspaces.load(state, workspace)
+  const p = generateProgram(workspace, 'easy')
+  parse(p.code, { ecmaVersion: 'latest' })
+  expect(p.diagnostics).toEqual([])
+  expect(p.code).toContain('let v0_class__ = 0;')
+  expect(p.code).toContain('v0_class__ = 10;\n  BaseCraft.timer.start(30);')
+  expect(p.code).toContain('BaseCraft.input.onKeyPressed("Space", () => {')
+  expect(p.code).toContain('BaseCraft.input.onPointerPressed(() => {\n    v0_class__ += 1;')
+  const hit = 'BaseCraft.collision.hit("player", "enemy")'
+  const random = 'BaseCraft.math.randomInt(1, 5)'
+  expect(fragment(p, find('bc_collision_hit'))).toBe(hit)
+  expect(fragment(p, find('bc_math_random'))).toBe(random)
+  expect(fragment(p, find('bc_sprite_move'))).toBe(`BaseCraft.sprites.move("player", ${random}, 0);`)
+  expect(fragment(p, find('controls_if'))).toBe(
+    `if (${hit}) {\n    BaseCraft.score.add(v0_class__);\n  } else {\n    BaseCraft.timer.draw(280, 30);\n  }`)
+  for (const block of workspace.getAllBlocks(false)) {
+    expect(p.explanations[block.id].summary).toBeTruthy()
+    expect(fragment(p, block)).toBeTruthy()
+  }
+})
+
+it('retains all six step-up types including nested inputs and migrates legacy fields', () => {
+  const container = document.body.appendChild(document.createElement('div'))
+  const canvas = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+    measureText: () => ({ width: 40 }),
+  } as unknown as CanvasRenderingContext2D)
+  const controller = createBlocklyWorkspace(container, 'stepUp')
+  try {
+    for (const type of STEP_UP_ONLY_BLOCK_TYPES) {
+      expect(JSON.stringify(buildToolbox('easy'))).not.toContain(type)
+      expect(JSON.stringify(buildToolbox('stepUp'))).toContain(type)
+    }
+    const velocity = {
+      type: 'bc_sprite_set_velocity', inputs: { VX: input({ type: 'bc_collision_distance' }) },
+      next: input({ type: 'bc_sprite_bounce_edge' }),
+    }
+    const loop = {
+      type: 'controls_for', fields, inputs: { FROM: num(1), TO: num(3), BY: num(0), DO: input(velocity) },
+    }
+    const condition = {
+      type: 'controls_whileUntil', inputs: { BOOL: input({ type: 'bc_collision_near' }), DO: input(loop) },
+    }
+    controller.load(project({ type: 'bc_event_draw', inputs: { DO: input({
+      type: 'bc_sprite_move', fields: { DX: -7, DY: 9 }, next: input(condition),
+    }) } }))
+    const saved = controller.save()
+    expect(countStepUpBlocksInState(saved)).toBe(6)
+    const code = controller.generate().code
+    expect(code).toContain('BaseCraft.sprites.move("player", -7, 9);')
+    expect(code).toContain('step = Number(0) || 1')
+    parse(code, { ecmaVersion: 'latest' })
+    controller.setMode('easy')
+    expect(controller.save()).toEqual(saved)
+    expect(controller.generate().code.replace(/^\/\/.*$/gm, '')).toBe(code.replace(/^\/\/.*$/gm, ''))
+    expect(container.textContent).toContain('[★]')
+  } finally {
+    controller.dispose()
+    canvas.mockRestore()
+    container.remove()
+  }
+})
+
+it('generates every custom block with a mapped fragment and a Japanese explanation', () => {
+  const events = Object.keys(defaults).map(type => {
+    if (type.startsWith('bc_event_')) return { type }
+    const command: State = outputs[type] === 'Boolean'
+      ? { type: 'controls_if', inputs: { IF0: input({ type }) } }
+      : outputs[type] === 'Number'
+        ? { type: 'bc_score_set', inputs: { VALUE: input({ type }) } }
+        : { type }
+    return { type: 'bc_event_draw', inputs: { DO: input(command) } }
+  })
+  expect(events).toHaveLength(33)
+  Blockly.serialization.workspaces.load(project(...events), workspace)
+  const p = generateProgram(workspace, 'stepUp')
+  expect(p.diagnostics).toEqual([])
+  parse(p.code, { ecmaVersion: 'latest' })
+  for (const b of workspace.getAllBlocks(false)) {
+    expect(fragment(p, b)).toBeTruthy()
+    expect(p.explanations[b.id].summary).toMatch(/[ぁ-ん]/)
   }
 })

@@ -1,3 +1,4 @@
+import * as runtime from './runtime'
 import * as Blockly from 'blockly'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mountBaseCraft } from './main'
@@ -12,6 +13,7 @@ beforeEach(() => {
   } as CanvasRenderingContext2D)
   root = document.createElement('div')
   document.body.append(root)
+  vi.spyOn(runtime, 'createPreviewController')
   app = mountBaseCraft(root)
 })
 
@@ -75,4 +77,48 @@ it('ブロックの選択に合わせて解説を表示する', async () => {
   await vi.waitFor(() => {
     expect(root.querySelector('.bc-explain-summary')?.textContent).toContain('スタート')
   })
+})
+
+it('手編集 JS を実行し、下書きの再開と最新ブロックからの再生成ができる', async () => {
+  const preview = vi.mocked(runtime.createPreviewController).mock.results[0].value
+  const run = vi.spyOn(preview, 'run')
+  const editor = root.querySelector<HTMLTextAreaElement>('.bc-js-editor')!
+  click('[data-source-tab="js"]')
+  expect(Blockly.getMainWorkspace().options.readOnly).toBe(true)
+  const draft = 'function setup() { createCanvas(123, 123) }'
+  editor.value = draft
+  editor.dispatchEvent(new Event('input'))
+  click('.bc-btn--run')
+  expect(run).toHaveBeenCalledWith(draft, undefined)
+  click('.bc-btn--stop')
+  click('.bc-btn--restart')
+  expect(run).toHaveBeenNthCalledWith(2, draft, undefined)
+  click('.bc-btn--stop')
+  click('.bc-btn--js-back')
+  expect(root.querySelector<HTMLElement>('.bc-confirm-banner')!.hidden).toBe(false)
+  click('.bc-btn--keep-draft')
+  expect(Blockly.getMainWorkspace().options.readOnly).toBe(false)
+  const [block] = Blockly.getMainWorkspace().getBlocksByType('bc_draw_text', false)
+  block.setFieldValue('最新', 'TEXT')
+  await vi.waitFor(() => expect(code()).toContain('最新'))
+  click('[data-source-tab="js"]')
+  expect(editor.value).toBe(draft)
+  click('.bc-btn--js-reset')
+  expect(editor.value).toContain('最新')
+  expect(editor.value).not.toBe(draft)
+})
+
+it('かんたんに戻す前に確認し、確定後も専用ブロックを保持する', () => {
+  click('.bc-mode-toggle')
+  const workspace = Blockly.getMainWorkspace()
+  const block = workspace.newBlock('bc_sprite_set_velocity')
+  const id = block.id
+  click('.bc-mode-toggle')
+  const notice = root.querySelector<HTMLElement>('.bc-stepup-notice')!
+  expect(notice.hidden).toBe(false)
+  expect(root.querySelector('.bc-mode-toggle')?.textContent).toBe('ステップアップ')
+  click('.bc-btn--stepup-confirm')
+  expect(notice.hidden).toBe(true)
+  expect(root.querySelector('.bc-mode-toggle')?.textContent).toBe('かんたん')
+  expect(workspace.getBlockById(id)?.type).toBe('bc_sprite_set_velocity')
 })

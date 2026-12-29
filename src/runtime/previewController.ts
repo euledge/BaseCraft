@@ -76,7 +76,7 @@ function documentFor(runId: string) {
   })()`
   return `<!doctype html><meta charset="utf-8">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; img-src data: blob:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-    <style>body{margin:0}canvas{display:block;max-width:100%;height:auto!important}</style>
+    <style>body{margin:0}canvas{touch-action:none;display:block;max-width:100%;height:auto!important}</style>
     <body>${script(bootstrap)}${script(p5Source)}${script(api)}</body>`
 }
 

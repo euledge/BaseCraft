@@ -1,11 +1,16 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest'
-import { createAppShell } from './index.js'
+import { createAppShell, createJsBridgeState } from './index.js'
 
 function setup() {
   const root = document.createElement('main')
   const handlers = {
     onModeChange: vi.fn(),
+    onEnterJsMode: vi.fn(),
+    onJsDraftChange: vi.fn(),
+    onResetJsFromBlocks: vi.fn(),
+    onReturnToBlocks: vi.fn(),
+    onConfirmStepUpToEasy: vi.fn(),
     onRun: vi.fn(),
     onStop: vi.fn(),
     onRestart: vi.fn(),
@@ -91,4 +96,58 @@ describe('BaseCraft shell', () => {
     shell.showError(null)
     expect(panel.hidden).toBe(true)
   })
+})
+
+it('JS タブと編集通知、差分がないときの即時復帰', () => {
+  const { root, shell, handlers, button } = setup()
+  const bridge = createJsBridgeState('start()')
+  const editor = root.querySelector<HTMLTextAreaElement>('.bc-js-editor')!
+  expect(editor.hidden).toBe(true)
+  button('[data-source-tab="js"]').click()
+  expect(handlers.onEnterJsMode).toHaveBeenCalledOnce()
+  shell.setJsBridgeState(bridge.enterJsMode())
+  expect(editor.hidden).toBe(false)
+  expect(editor.value).toBe('start()')
+  expect(root.querySelector('.bc-blockly-pane--readonly')).toBeTruthy()
+  expect(button('.bc-code-lines').hidden).toBe(true)
+  editor.value = '<img src=x>'
+  editor.dispatchEvent(new Event('input'))
+  expect(handlers.onJsDraftChange).toHaveBeenCalledWith(editor.value)
+  shell.setJsBridgeState(bridge.updateJsDraft(editor.value))
+  expect(root.querySelector('img')).toBeNull()
+  button('.bc-btn--js-reset').click()
+  expect(handlers.onResetJsFromBlocks).toHaveBeenCalledOnce()
+  shell.setJsBridgeState(bridge.resetDraftFromBlocks())
+  button('[data-source-tab="blocks"]').click()
+  expect(handlers.onReturnToBlocks).toHaveBeenCalledWith('discardDraft')
+  expect(button('.bc-confirm-banner').hidden).toBe(true)
+})
+
+it.each([['keep', 'keepDraft'], ['discard', 'discardDraft']])('差分確認で編集を続けた後に %s を選べる', (name, decision) => {
+  const { shell, handlers, button } = setup()
+  shell.setJsBridgeState(createJsBridgeState().updateJsDraft('draw()'))
+  button('.bc-btn--js-back').click()
+  expect(button('.bc-confirm-banner').hidden).toBe(false)
+  button('.bc-btn--cancel-return').click()
+  expect(button('.bc-confirm-banner').hidden).toBe(true)
+  expect(handlers.onReturnToBlocks).not.toHaveBeenCalled()
+  button('[data-source-tab="blocks"]').click()
+  button(`.bc-btn--${name}-draft`).click()
+  expect(handlers.onReturnToBlocks).toHaveBeenCalledWith(decision)
+})
+
+it('専用ブロックの件数を表示し、キャンセルと確定を区別する', () => {
+  const { shell, handlers, button } = setup()
+  const notice = button('.bc-stepup-notice')
+  shell.showStepUpConfirm(3)
+  expect(notice.hidden).toBe(false)
+  expect(notice.textContent).toContain('3 件')
+  button('.bc-btn--stepup-cancel').click()
+  expect(notice.hidden).toBe(true)
+  expect(handlers.onConfirmStepUpToEasy).not.toHaveBeenCalled()
+  shell.showStepUpConfirm(2)
+  button('.bc-btn--stepup-confirm').click()
+  expect(handlers.onConfirmStepUpToEasy).toHaveBeenCalledOnce()
+  shell.showStepUpConfirm(0)
+  expect(notice.hidden).toBe(true)
 })

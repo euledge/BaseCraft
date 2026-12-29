@@ -1,0 +1,397 @@
+/* ==========================================================================
+   BaseCraft Phase 2 — JavaScript 編集モード・確認バナー・ステップアップ戻し案内
+   明るく親しみやすく、小学生にも視認性の高いデザイン
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   共通: hidden 属性の要素は確実に非表示
+   -------------------------------------------------------------------------- */
+[hidden] {
+  display: none !important;
+}
+
+/* --------------------------------------------------------------------------
+   コードペイン上部ヘッダー＆タブ
+   -------------------------------------------------------------------------- */
+.bc-code-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+/* ピル型タブ切り替えグループ */
+.bc-source-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  background: #eef4ff;
+  border: 2px solid #bcd4ff;
+  border-radius: 999px;
+}
+
+/* 未選択タブボタン */
+.bc-source-tab {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: #3b5b92;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 8px 16px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.bc-source-tab:hover {
+  background: #dbe8ff;
+}
+
+.bc-source-tab:focus-visible {
+  outline: 3px solid #2f7bff;
+  outline-offset: 2px;
+}
+
+/* 選択中タブ: 鮮やかな青系背景＋白文字 */
+.bc-source-tab--active {
+  background: #2f7bff;
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(47, 123, 255, 0.45);
+}
+
+.bc-source-tab--active:hover {
+  background: #1f66e0;
+}
+
+/* --------------------------------------------------------------------------
+   JS 編集エリア＆ツールバー
+   -------------------------------------------------------------------------- */
+.bc-js-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+/* 「JS へんしゅうちゅう」丸みバッジ（オレンジ系） */
+.bc-js-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  background: #fff1de;
+  border: 2px solid #ff9f2e;
+  border-radius: 999px;
+  color: #a35a00;
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* 控えめな枠線ボタン「ブロックから作り直す」 */
+.bc-btn--js-reset {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  background: #ffffff;
+  border: 2px solid #c9d6ea;
+  border-radius: 12px;
+  color: #45608c;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.bc-btn--js-reset:hover {
+  background: #f2f7ff;
+  border-color: #9db8dd;
+}
+
+.bc-btn--js-reset:focus-visible {
+  outline: 3px solid #2f7bff;
+  outline-offset: 2px;
+}
+
+/* 分かりやすい青系ボタン「ブロックへもどる」 */
+.bc-btn--js-back {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 18px;
+  background: #2f7bff;
+  border: 2px solid #2f7bff;
+  border-radius: 12px;
+  color: #ffffff;
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(47, 123, 255, 0.4);
+  transition: background-color 0.15s ease, transform 0.1s ease;
+}
+
+.bc-btn--js-back:hover {
+  background: #1f66e0;
+  border-color: #1f66e0;
+}
+
+.bc-btn--js-back:active {
+  transform: translateY(1px);
+}
+
+.bc-btn--js-back:focus-visible {
+  outline: 3px solid #123f8f;
+  outline-offset: 2px;
+}
+
+/* JS エディタ textarea */
+.bc-js-editor {
+  display: block;
+  width: 100%;
+  min-height: 200px;
+  box-sizing: border-box;
+  padding: 12px 14px;
+  background: #1e293b;
+  color: #e2e8f0;
+  caret-color: #38bdf8;
+  border: 3px solid #334155;
+  border-radius: 12px;
+  font-family: "Consolas", "Courier New", "Hiragino Kaku Gothic ProN", monospace;
+  font-size: 15px;
+  line-height: 1.6;
+  tab-size: 2;
+  resize: vertical;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.bc-js-editor::placeholder {
+  color: #94a3b8;
+}
+
+.bc-js-editor:focus {
+  outline: none;
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 4px rgba(56, 189, 248, 0.35);
+}
+
+/* --------------------------------------------------------------------------
+   ブロックへ戻る際の差分確認バナー
+   -------------------------------------------------------------------------- */
+.bc-confirm-banner {
+  padding: 16px 18px;
+  background: #fff8e6;
+  border: 3px solid #ffc94d;
+  border-radius: 16px;
+  box-shadow: 0 3px 10px rgba(255, 176, 32, 0.25);
+}
+
+.bc-confirm-text {
+  margin: 0 0 12px;
+  color: #6b4e00;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.6;
+}
+
+.bc-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* 推奨アクション: 青系ボタン */
+.bc-btn--keep-draft {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 18px;
+  background: #2f7bff;
+  border: 2px solid #2f7bff;
+  border-radius: 12px;
+  color: #ffffff;
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(47, 123, 255, 0.4);
+  transition: background-color 0.15s ease, transform 0.1s ease;
+}
+
+.bc-btn--keep-draft:hover {
+  background: #1f66e0;
+  border-color: #1f66e0;
+}
+
+.bc-btn--keep-draft:active {
+  transform: translateY(1px);
+}
+
+.bc-btn--keep-draft:focus-visible {
+  outline: 3px solid #123f8f;
+  outline-offset: 2px;
+}
+
+/* 注意アクション: 赤枠ボタン */
+.bc-btn--discard-draft {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 18px;
+  background: #ffffff;
+  border: 2px solid #e5484d;
+  border-radius: 12px;
+  color: #c62f34;
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.bc-btn--discard-draft:hover {
+  background: #fdecec;
+}
+
+.bc-btn--discard-draft:focus-visible {
+  outline: 3px solid #e5484d;
+  outline-offset: 2px;
+}
+
+/* ニュートラルなグレーボタン */
+.bc-btn--cancel-return {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 18px;
+  background: #f1f3f6;
+  border: 2px solid #c9d0da;
+  border-radius: 12px;
+  color: #4c5563;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.bc-btn--cancel-return:hover {
+  background: #e4e8ee;
+  border-color: #aab4c2;
+}
+
+.bc-btn--cancel-return:focus-visible {
+  outline: 3px solid #6b7686;
+  outline-offset: 2px;
+}
+
+/* --------------------------------------------------------------------------
+   ステップアップ → かんたん切替確認バナー
+   -------------------------------------------------------------------------- */
+.bc-stepup-notice {
+  padding: 16px 18px;
+  background: linear-gradient(135deg, #e6f7ff 0%, #fffbe6 100%);
+  border: 3px solid #7fd4f2;
+  border-radius: 16px;
+  box-shadow: 0 3px 10px rgba(96, 190, 224, 0.25);
+}
+
+.bc-stepup-notice-text {
+  margin: 0 0 12px;
+  color: #14506b;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.6;
+}
+
+.bc-stepup-notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.bc-btn--stepup-confirm {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 18px;
+  background: #17a2c4;
+  border: 2px solid #17a2c4;
+  border-radius: 12px;
+  color: #ffffff;
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(23, 162, 196, 0.4);
+  transition: background-color 0.15s ease, transform 0.1s ease;
+}
+
+.bc-btn--stepup-confirm:hover {
+  background: #0f87a5;
+  border-color: #0f87a5;
+}
+
+.bc-btn--stepup-confirm:active {
+  transform: translateY(1px);
+}
+
+.bc-btn--stepup-confirm:focus-visible {
+  outline: 3px solid #0a5c72;
+  outline-offset: 2px;
+}
+
+.bc-btn--stepup-cancel {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 18px;
+  background: #f1f3f6;
+  border: 2px solid #c9d0da;
+  border-radius: 12px;
+  color: #4c5563;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.bc-btn--stepup-cancel:hover {
+  background: #e4e8ee;
+  border-color: #aab4c2;
+}
+
+.bc-btn--stepup-cancel:focus-visible {
+  outline: 3px solid #6b7686;
+  outline-offset: 2px;
+}
+
+/* --------------------------------------------------------------------------
+   ブロック閲覧専用時の視覚フィードバック（JS 編集中であることの表示）
+   -------------------------------------------------------------------------- */
+.bc-blockly-pane--readonly {
+  position: relative;
+  opacity: 0.65;
+  filter: saturate(0.75);
+  border: 3px dashed #9db8dd;
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 9999px rgba(238, 244, 255, 0.35);
+  pointer-events: none;
+  user-select: none;
+}
