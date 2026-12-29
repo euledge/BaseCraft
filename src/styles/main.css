@@ -1,0 +1,622 @@
+/* ==========================================================================
+   BaseCraft — main.css
+   小学生・初心者向けの明るく親しみやすい Web ゲームプログラミング教材 UI
+   対象: html/body/#app レイアウト、ヘッダー、タブ（狭幅）、プレビュー操作、
+         エラー案内、コード表示、解説カード
+   ========================================================================== */
+
+/* ---------- リセット & グローバル ---------- */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+/* hidden 属性を確実に非表示にする（エラーパネル等を hidden で切り替える） */
+[hidden] {
+  display: none !important;
+}
+
+:root {
+  /* カラーパレット（青〜ティール基調 + アクション色） */
+  --bc-blue: #1e88e5;
+  --bc-blue-dark: #1565c0;
+  --bc-teal: #00acc1;
+  --bc-green: #43a047;
+  --bc-red: #e53935;
+  --bc-orange: #fb8c00;
+
+  --bc-ink: #33475b;
+  --bc-muted: #78909c;
+  --bc-line: #d7e3ea;
+  --bc-bg: #f2f8fb;
+  --bc-card: #ffffff;
+
+  --bc-highlight-bg: #fff9c4;
+  --bc-highlight-accent: #fbc02d;
+
+  --bc-error-bg: #fdecea;
+  --bc-error-border: #f3b8b2;
+  --bc-error-ink: #b3261e;
+
+  --bc-radius: 12px;
+
+  /* 日本語の丸ゴシック／可読性の高いフォント */
+  --bc-font: "Hiragino Maru Gothic ProN", "BIZ UDPGothic", "Yu Gothic UI",
+    "Yu Gothic", "Meiryo", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --bc-mono: "Consolas", "SFMono-Regular", "Menlo", "RocknR", "Courier New",
+    ui-monospace, monospace;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+}
+
+body {
+  font-family: var(--bc-font);
+  color: var(--bc-ink);
+  background: var(--bc-bg);
+  -webkit-font-smoothing: antialiased;
+  line-height: 1.5;
+}
+
+/* フルビューポートのアプリレイアウト */
+#app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+/* ---------- ヘッダー ---------- */
+
+.bc-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding: 10px 16px;
+  background: linear-gradient(120deg, var(--bc-blue) 0%, var(--bc-teal) 100%);
+  color: #fff;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 0.18);
+  flex-shrink: 0;
+  z-index: 10;
+}
+
+.bc-title {
+  margin: 0;
+  font-size: 1.3rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.2);
+  white-space: nowrap;
+}
+
+/* モード切替ボタン（目立つ丸みボタン） */
+.bc-mode-toggle {
+  margin-left: auto;
+  padding: 8px 18px;
+  border: 0;
+  border-radius: 999px;
+  background: #fff;
+  color: var(--bc-blue-dark);
+  font-family: inherit;
+  font-size: 0.95rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 2px 4px rgb(0 0 0 / 0.2);
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.bc-mode-toggle:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 8px rgb(0 0 0 / 0.25);
+}
+
+.bc-mode-toggle:active {
+  transform: translateY(0);
+}
+
+.bc-mode-toggle:focus-visible {
+  outline: 3px solid rgb(255 255 255 / 0.8);
+  outline-offset: 2px;
+}
+
+/* Phase 2 プレースホルダ（disabled 想定） */
+.bc-phase2-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.bc-phase2-btn {
+  padding: 8px 14px;
+  border: 2px dashed rgb(255 255 255 / 0.7);
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.18);
+  color: rgb(255 255 255 / 0.85);
+  font-family: inherit;
+  font-size: 0.85rem;
+  font-weight: 700;
+  cursor: not-allowed;
+  opacity: 0.75;
+}
+
+.bc-phase2-btn:disabled {
+  opacity: 0.55;
+}
+
+/* ---------- タブ（狭幅用。PC 幅では非表示） ---------- */
+
+.bc-tabs-nav {
+  display: none;
+  flex-shrink: 0;
+  gap: 6px;
+  padding: 8px 10px;
+  background: #fff;
+  border-bottom: 2px solid var(--bc-line);
+}
+
+.bc-tab-btn {
+  flex: 1;
+  padding: 9px 10px;
+  border: 2px solid var(--bc-line);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--bc-muted);
+  font-family: inherit;
+  font-size: 0.9rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.bc-tab-btn.bc-active {
+  background: var(--bc-blue);
+  border-color: var(--bc-blue);
+  color: #fff;
+  box-shadow: 0 2px 4px rgb(30 136 229 / 0.35);
+}
+
+/* ---------- メインレイアウト（PC 幅: 2 カラム） ---------- */
+
+.bc-main {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  align-items: stretch;
+}
+
+.bc-pane {
+  min-width: 0;
+  min-height: 0;
+}
+
+/* 左: ブロックエディタ（約 55%・高さ 100%） */
+.bc-blockly-pane {
+  width: 55%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+  overflow: hidden;
+}
+
+.bc-blockly-container {
+  flex: 1;
+  min-height: 0;
+  background: var(--bc-card);
+  border: 2px solid var(--bc-line);
+  border-radius: var(--bc-radius);
+  overflow: hidden;
+}
+
+/* 右: プレビュー枠 + コード枠を上下配置（約 45%） */
+.bc-right-pane {
+  width: 45%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px 12px 12px 0;
+  overflow: hidden;
+}
+
+/* ---------- プレビュー操作バー & アクションボタン ---------- */
+
+.bc-preview-pane {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  background: var(--bc-card);
+  border: 2px solid var(--bc-line);
+  border-radius: var(--bc-radius);
+  overflow: hidden;
+}
+
+.bc-ctrl-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px;
+  background: #eef6fa;
+  border-bottom: 2px solid var(--bc-line);
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  flex-shrink: 0;
+}
+
+.bc-btn {
+  padding: 8px 16px;
+  border: 0;
+  border-radius: 999px;
+  background: #90a4ae;
+  color: #fff;
+  font-family: inherit;
+  font-size: 0.9rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 2px 3px rgb(0 0 0 / 0.15);
+  transition: transform 0.1s ease, filter 0.1s ease;
+}
+
+.bc-btn:hover {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+
+.bc-btn:active {
+  transform: translateY(0);
+}
+
+.bc-btn:focus-visible {
+  outline: 3px solid rgb(30 136 229 / 0.5);
+  outline-offset: 2px;
+}
+
+/* disabled は視認しやすい半透明 */
+.bc-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  filter: none;
+  transform: none;
+  box-shadow: none;
+}
+
+/* 実行（緑）・停止（赤）・リスタート（オレンジ） */
+.bc-btn--run {
+  background: var(--bc-green);
+}
+
+.bc-btn--stop {
+  background: var(--bc-red);
+}
+
+.bc-btn--restart {
+  background: var(--bc-orange);
+}
+
+/* ---------- バッジ & バナー ---------- */
+
+.bc-badge {
+  margin-left: auto;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: #e0e7ec;
+  color: var(--bc-muted);
+  font-size: 0.8rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.bc-badge--error {
+  background: var(--bc-error-bg);
+  border: 1px solid var(--bc-error-border);
+  color: var(--bc-error-ink);
+}
+
+.bc-banner {
+  padding: 8px 14px;
+  font-size: 0.88rem;
+  font-weight: 700;
+  text-align: center;
+  background: #e3f2fd;
+  color: var(--bc-blue-dark);
+  border-bottom: 2px solid var(--bc-line);
+  flex-shrink: 0;
+}
+
+.bc-banner--dirty {
+  background: #fff8e1;
+  color: #b26a00;
+}
+
+/* ---------- プレビュー枠（400×400 を維持して中央配置） ---------- */
+
+.bc-preview-container {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  background: #f7fbfd;
+}
+
+.bc-preview-inner {
+  width: 100%;
+  max-width: 400px;
+  aspect-ratio: 1 / 1;
+  background: #fff;
+  border: 2px solid var(--bc-line);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.bc-preview-inner iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+/* ---------- コード表示 ---------- */
+
+.bc-code-pane {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bc-card);
+  border: 2px solid var(--bc-line);
+  border-radius: var(--bc-radius);
+  overflow: hidden;
+}
+
+.bc-code-title {
+  margin: 0;
+  padding: 10px 14px;
+  font-size: 1rem;
+  font-weight: 700;
+  background: #eef6fa;
+  border-bottom: 2px solid var(--bc-line);
+  flex-shrink: 0;
+}
+
+.bc-code-lines {
+  margin: 0;
+  padding: 8px 0;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  font-family: var(--bc-mono);
+  font-size: 0.88rem;
+  line-height: 1.7;
+  list-style: none;
+}
+
+.bc-code-line-wrapper {
+  display: flex;
+  align-items: baseline;
+  padding-right: 12px;
+  white-space: pre;
+}
+
+/* 行番号: 薄グレー右揃え */
+.bc-line-no {
+  flex: 0 0 3.2em;
+  padding-right: 10px;
+  text-align: right;
+  color: #b0bec5;
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.bc-code-line {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 実行行ハイライト: 明るい黄色 + 左アクセント線 */
+.bc-highlight {
+  background: var(--bc-highlight-bg);
+  border-left: 4px solid var(--bc-highlight-accent);
+  border-radius: 4px;
+}
+
+.bc-code-line-wrapper.bc-highlight {
+  padding-left: 8px;
+}
+
+/* コード未生成時の案内 */
+.bc-no-code {
+  padding: 24px 16px;
+  text-align: center;
+  color: var(--bc-muted);
+  font-family: var(--bc-font);
+  font-size: 0.95rem;
+}
+
+/* ---------- エラー案内パネル（優しい赤系カード） ---------- */
+
+.bc-error-panel {
+  margin: 12px;
+  padding: 14px 16px;
+  background: var(--bc-error-bg);
+  border: 2px solid var(--bc-error-border);
+  border-left: 6px solid var(--bc-red);
+  border-radius: var(--bc-radius);
+  flex-shrink: 0;
+}
+
+.bc-error-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bc-error-title {
+  margin: 0;
+  font-size: 1.02rem;
+  font-weight: 700;
+  color: var(--bc-error-ink);
+}
+
+.bc-error-message {
+  margin: 0;
+  font-size: 0.92rem;
+  line-height: 1.6;
+  word-break: break-word;
+}
+
+.bc-error-hint {
+  margin: 0;
+  font-size: 0.85rem;
+  line-height: 1.6;
+  color: #8d6e63;
+}
+
+.bc-error-line {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgb(229 57 53 / 0.12);
+  color: var(--bc-error-ink);
+  font-family: var(--bc-mono);
+  font-size: 0.85em;
+  font-weight: 700;
+}
+
+/* エラー行へジャンプするボタン */
+.bc-btn--error-jump {
+  align-self: flex-start;
+  padding: 6px 14px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--bc-red);
+  color: #fff;
+  font-family: inherit;
+  font-size: 0.85rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 2px 3px rgb(0 0 0 / 0.15);
+}
+
+.bc-btn--error-jump:hover {
+  filter: brightness(1.08);
+}
+
+/* ソースコードの折りたたみ表示 */
+.bc-error-source-fold {
+  margin-top: 8px;
+}
+
+.bc-error-source-fold > summary {
+  cursor: pointer;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--bc-error-ink);
+}
+
+.bc-error-source-code {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  background: #fff;
+  border: 1px solid var(--bc-error-border);
+  border-radius: 8px;
+  font-family: var(--bc-mono);
+  font-size: 0.82rem;
+  line-height: 1.6;
+  white-space: pre;
+  overflow: auto;
+  max-height: 180px;
+}
+
+/* ---------- 解説カード（優しい水色〜黄系） ---------- */
+
+.bc-explain-card {
+  margin: 12px;
+  padding: 14px 16px;
+  background: linear-gradient(160deg, #e3f2fd 0%, #fffde7 100%);
+  border: 2px solid #cfe3f3;
+  border-radius: var(--bc-radius);
+  flex-shrink: 0;
+}
+
+.bc-explain-title {
+  margin: 0 0 6px;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--bc-blue-dark);
+}
+
+.bc-explain-summary {
+  margin: 0 0 8px;
+  font-size: 0.92rem;
+  line-height: 1.7;
+}
+
+.bc-explain-try {
+  margin: 0;
+  padding: 8px 12px;
+  background: rgb(255 255 255 / 0.75);
+  border-left: 4px solid var(--bc-highlight-accent);
+  border-radius: 6px;
+  font-size: 0.88rem;
+  line-height: 1.6;
+}
+
+/* ---------- 狭幅（タブレット・スマートフォン） ---------- */
+
+@media (max-width: 900px) {
+  /* タブを表示してパネルを切り替える */
+  .bc-tabs-nav {
+    display: flex;
+  }
+
+  .bc-main {
+    flex-direction: column;
+    overflow-y: auto;
+    overflow-x: hidden;
+  }
+
+  /* .bc-active のパネルのみ表示 */
+  .bc-pane {
+    display: none;
+  }
+
+  .bc-pane.bc-active {
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* 右ペーンラッパを透過して、子パネルがタブ切り替えの対象になるようにする */
+  .bc-right-pane {
+    display: contents;
+  }
+
+  .bc-blockly-pane {
+    width: 100%;
+    height: auto;
+    min-height: 340px;
+    flex-shrink: 0;
+  }
+
+  .bc-preview-pane {
+    flex-shrink: 0;
+  }
+
+  .bc-code-pane {
+    flex: none;
+  }
+
+  .bc-code-lines {
+    max-height: 320px;
+  }
+}

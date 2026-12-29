@@ -1,0 +1,164 @@
+import p5Source from 'p5/lib/p5.min.js?raw'
+import { DEFAULT_SPRITE_PRESETS } from '../assets/sprites'
+import type { CodeSpan, PreviewController, RuntimeHostCallbacks } from '../types'
+import { translateRuntimeError } from './errorTranslator'
+import { instrumentUserCode } from './loopGuard'
+import { buildGameApiScript } from './gameApi'
+
+const api = buildGameApiScript(DEFAULT_SPRITE_PRESETS)
+
+function documentFor(runId: string) {
+  const nonce = crypto.randomUUID().replaceAll('-', '')
+  const script = (source: string) =>
+    `<script nonce="${nonce}">${source.replace(/<\/script/gi, '<\\/script')}</script>`
+  const bootstrap = String.raw`(() => {
+    const runId = "${runId}"
+    const send = (type,payload) => parent.postMessage({version:1,runId,type,payload}, '*')
+    let game, active = false, finished = false, ticks = 0, start = 0
+    const now = performance.now.bind(performance)
+    let reset
+    const heartbeat = setInterval(() => send('HEARTBEAT'), 1000)
+    function stop() {
+      if (finished) return
+      finished = true
+      clearTimeout(reset)
+      clearInterval(heartbeat)
+      window.speechSynthesis?.cancel()
+      document.querySelectorAll('audio,video').forEach(media => media.pause())
+      game?.remove()
+    }
+    addEventListener('pagehide', stop)
+    function fail(error, event) {
+      if (finished) return
+      const stack = String(error?.stack ?? '').match(/basecraft-user\.js:(\d+):(\d+)/)
+      const user = event?.filename?.endsWith('basecraft-user.js')
+      const name = String(error?.name ?? 'Error').slice(0,100)
+      send('ERROR', {
+        phase: name === 'TimeoutError' ? 'timeout' : active ? 'runtime' : 'bootstrap',
+        name, message:String(error?.message ?? error ?? event?.message).slice(0,2048),
+        line:stack ? +stack[1] : user ? event.lineno : undefined,
+        column:stack ? +stack[2] : user ? event.colno : undefined
+      })
+      stop()
+    }
+    addEventListener('error', e => fail(e.error,e))
+    addEventListener('unhandledrejection', e => fail(e.reason))
+    Object.defineProperty(window,'__bcLoopGuard',{value() {
+      if (!ticks) {
+        start = now()
+        reset = setTimeout(() => { ticks = 0 }, 0)
+      }
+      if (++ticks > 200000 || (!(ticks % 256) && now()-start > 250)) {
+        const error = new Error('Loop budget exceeded')
+        error.name = 'TimeoutError'
+        fail(error)
+        throw error
+      }
+    }})
+    addEventListener('message', e => {
+      const m = e.data
+      if (finished || e.source !== parent || m?.version !== 1 || m.runId !== runId) return
+      if (m.type === 'STOP') return stop()
+      if (m.type !== 'RUN' || active || typeof m.payload?.code !== 'string') return
+      active = true
+      try {
+        const script = document.createElement('script')
+        script.nonce = '${nonce}'
+        script.textContent = m.payload.code + '\n//# sourceURL=basecraft-user.js'
+        document.body.append(script)
+        if (finished) return
+        game = p5.instance || new p5()
+        if (!finished) send('STARTED')
+      } catch (err) { fail(err) }
+    })
+    // Wait for p5's automatic global-mode check before installing user callbacks.
+    addEventListener('p5Ready', () => send('READY'), {once:true})
+  })()`
+  return `<!doctype html><meta charset="utf-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; img-src data: blob:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+    <style>body{margin:0}canvas{display:block;max-width:100%;height:auto!important}</style>
+    <body>${script(bootstrap)}${script(p5Source)}${script(api)}</body>`
+}
+
+export function createPreviewController(container: HTMLElement, callbacks: RuntimeHostCallbacks): PreviewController {
+  let last: [string, readonly CodeSpan[]] | undefined
+  let disposeRun: (() => void) | undefined
+  let disposed = false
+  function run(code: string, spans: readonly CodeSpan[] = []) {
+    if (disposed) return
+    disposeRun?.()
+    last = [code, spans]
+    const result = instrumentUserCode(code)
+    function fail(raw: Parameters<typeof translateRuntimeError>[0]) {
+      disposeRun?.()
+      callbacks.onPhaseChange('error')
+      callbacks.onError(translateRuntimeError(raw, spans))
+    }
+    if (!result.ok) return fail(result.error)
+    const program = result
+    const frame = document.createElement('iframe')
+    frame.title = 'ゲームプレビュー'
+    frame.setAttribute('sandbox', 'allow-scripts')
+    const runId = crypto.randomUUID()
+    frame.srcdoc = documentFor(runId)
+    let state = 'loading'
+    let lastBeat = performance.now()
+    const watchdog = window.setInterval(() => {
+      if (document.hidden) lastBeat = performance.now()
+      if (performance.now() - lastBeat > 10000) {
+        const loading = state === 'loading'
+        fail({phase: loading ? 'bootstrap' : 'timeout', name: 'TimeoutError', message: 'Preview unresponsive'})
+      }
+    }, 1000)
+    function receive(event: MessageEvent) {
+      const m = event.data
+      if (state === 'stopped' || !event.source || event.source !== frame.contentWindow ||
+          m?.version !== 1 || m.runId !== runId) return
+      if (m.type === 'READY' && state === 'loading') {
+        state = 'sent'
+        frame.contentWindow?.postMessage({version:1, runId, type:'RUN', payload:{code:program.code}}, '*')
+      } else if (m.type === 'STARTED' && state === 'sent') {
+        state = 'running'
+        lastBeat = performance.now()
+        callbacks.onPhaseChange('running')
+      } else if (m.type === 'HEARTBEAT' && state === 'running') {
+        const now = performance.now()
+        if (now - lastBeat >= 250) lastBeat = now
+      } else if (m.type === 'ERROR') {
+        const p = m.payload
+        if (!['runtime','bootstrap','syntax','timeout'].includes(p?.phase) ||
+            typeof p.name !== 'string' || p.name.length > 100 ||
+            typeof p.message !== 'string' || p.message.length > 2048) return
+        const line = Number.isSafeInteger(p.line) && p.line > 0 ? p.line : undefined
+        const column = line && Number.isSafeInteger(p.column) && p.column > 0
+          ? program.originalColumn(line,p.column) : undefined
+        fail({phase:p.phase, name:p.name, message:p.message, line, column})
+      }
+    }
+    disposeRun = () => {
+      state = 'stopped'
+      disposeRun = undefined
+      window.removeEventListener('message', receive)
+      window.clearInterval(watchdog)
+      frame.contentWindow?.postMessage({version:1,runId,type:'STOP'}, '*')
+      frame.remove()
+    }
+    window.addEventListener('message', receive)
+    container.append(frame)
+    callbacks.onPhaseChange('loading')
+  }
+  return {
+    run,
+    restart() { if (last) run(...last) },
+    stop() {
+      if (disposed) return
+      disposeRun?.()
+      callbacks.onPhaseChange('stopped')
+    },
+    dispose() {
+      disposed = true
+      disposeRun?.()
+      last = undefined
+    }
+  }
+}
