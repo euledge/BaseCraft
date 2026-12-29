@@ -140,11 +140,10 @@ npm run dev
 3. スマホなどで矢印キーやアクションボタンを使う場合は「タッチ操作パッドをつける」を有効にします。
 4. ダウンロードボタンを押し、保存した `.html` をブラウザで開いて動作を確認します。再編集用にはプロジェクトの JSON も保存してください。
 
-## BaseCraft を GitHub Pages で公開する
+## 静的サイトとして公開する・CI
 
-1. GitHub リポジトリの **Settings → Pages → Build and deployment → Source** で **GitHub Actions** を選びます。
-2. `main` にプッシュすると `.github/workflows/deploy.yml` が整形・型・テストを確認し、ビルドした `dist/` を自動公開します。Actions から手動実行もできます。
-3. Actions の deploy ジョブに表示された公開 URL を開き、スターター作品を実行します。
+- GitHub Actions（`.github/workflows/ci.yml`）では、整形確認・型チェック・テスト・ビルドの検証のみを行います（GitHub Pages への自動デプロイは行いません）。
+- 公開する場合は `npm run build`（サブパス配備時は `BASE_PATH=/<repo>/ npm run build`）で生成された `dist/` を任意の静的ホスティングへ配備してください。
 
 ローカルでサブパスを確認するには、`BASE_PATH=/<repo>/ npm run build` の `<repo>` をリポジトリ名に置き換えます。たとえば次のコマンドを順に実行し、表示されたサーバーの `/BaseCraft/` を開きます。
 
