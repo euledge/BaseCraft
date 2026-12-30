@@ -643,3 +643,38 @@ it.each(['load', 'PAGEHIDE'])(
     }
   },
 )
+
+it('moves keyboard focus into the preview iframe on run and start', () => {
+  const host = document.body.appendChild(document.createElement('div'))
+  const runBtn = document.body.appendChild(document.createElement('button'))
+  runBtn.focus()
+  const controller = createPreviewController(host, { onPhaseChange: vi.fn(), onError: vi.fn() })
+  try {
+    controller.run('let x = 1')
+    const frame = host.querySelector('iframe')!
+    expect(frame.tabIndex).toBe(0)
+    expect(document.activeElement).toBe(frame)
+    expect(frame.srcdoc).toContain("addEventListener('pointerdown', () => window.focus())")
+
+    const winFocus = vi.spyOn(frame.contentWindow!, 'focus')
+    const runId = frame.srcdoc.match(/const runId = "([^"]+)"/)![1]
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        source: frame.contentWindow,
+        data: { version: 1, runId, type: 'READY' },
+      }),
+    )
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        source: frame.contentWindow,
+        data: { version: 1, runId, type: 'STARTED' },
+      }),
+    )
+    expect(winFocus).toHaveBeenCalled()
+    expect(document.activeElement).toBe(frame)
+  } finally {
+    controller.dispose()
+    host.remove()
+    runBtn.remove()
+  }
+})

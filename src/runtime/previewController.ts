@@ -110,9 +110,10 @@ function documentFor(runId: string, guardId: string) {
         if (userScript) removeScript(script)
         if (finished) return
         game = p5.instance || new p5()
-        if (!finished) send('STARTED')
+        if (!finished) { window.focus(); send('STARTED') }
       } catch (err) { fail(err) }
     })
+    addEventListener('pointerdown', () => window.focus())
     // Wait for p5's automatic global-mode check before installing user callbacks.
     addEventListener('p5Ready', () => send('READY'), {once:true})
   })()`
@@ -161,7 +162,32 @@ export function createPreviewController(
     const program = result
     const frame = document.createElement('iframe')
     frame.title = 'ゲームプレビュー'
+    frame.tabIndex = 0
     frame.setAttribute('sandbox', 'allow-scripts')
+    function focusFrame(force: boolean) {
+      if (state === 'stopped' || !frame.isConnected) return
+      if (!force) {
+        const ae = document.activeElement
+        if (
+          ae &&
+          ae !== document.body &&
+          ae !== frame &&
+          ae.closest('input,textarea,select,[contenteditable]')
+        ) {
+          return
+        }
+      }
+      try {
+        frame.focus({ preventScroll: true })
+      } catch {
+        frame.focus()
+      }
+      try {
+        frame.contentWindow?.focus()
+      } catch {
+        // Ignore cross-origin/jsdom focus restrictions.
+      }
+    }
     const runId = crypto.randomUUID()
     frame.srcdoc = documentFor(runId, guardId)
     let state = 'loading'
@@ -205,6 +231,7 @@ export function createPreviewController(
       if (!allowed) return bridge.markDenied?.(device)
       granted.add(device)
       bridge.handleRequest(device, 'start')
+      focusFrame(false)
     }
     forward = (payload) => {
       if (state === 'sent' || state === 'running') {
@@ -279,6 +306,7 @@ export function createPreviewController(
         state = 'running'
         lastBeat = performance.now()
         callbacks.onPhaseChange('running')
+        focusFrame(false)
       } else if (m.type === 'HEARTBEAT' && state === 'running') {
         const now = performance.now()
         if (now - lastBeat >= 250) lastBeat = now
@@ -314,6 +342,7 @@ export function createPreviewController(
     }
     window.addEventListener('message', receive)
     container.append(frame)
+    focusFrame(true)
     callbacks.onPhaseChange('loading')
   }
   return {
