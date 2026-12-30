@@ -45,6 +45,18 @@ export const defaults: Record<string, Record<string, string | number>> = {
   bc_timer_remaining: {},
   bc_timer_draw: { X: 280, Y: 30 },
   bc_math_random: { MIN: 1, MAX: 5 },
+  bc_mic_start: {},
+  bc_mic_volume: {},
+  bc_mic_loud: { LEVEL: 30 },
+  bc_sensor_start: {},
+  bc_sensor_tilt: { TILT_AXIS: 'lr' },
+  bc_sensor_accel: { ACCEL_AXIS: 'strength' },
+  bc_sensor_shaken: {},
+  bc_camera_start: {},
+  bc_camera_draw: { ALPHA: 100 },
+  bc_camera_motion: {},
+  bc_camera_motion_at: { X: 200, Y: 200 },
+  bc_camera_stop: {},
 }
 
 export const outputs: Record<string, string> = {
@@ -60,6 +72,13 @@ export const outputs: Record<string, string> = {
   bc_score_get: 'Number',
   bc_timer_remaining: 'Number',
   bc_math_random: 'Number',
+  bc_mic_volume: 'Number',
+  bc_mic_loud: 'Boolean',
+  bc_sensor_tilt: 'Number',
+  bc_sensor_accel: 'Number',
+  bc_sensor_shaken: 'Boolean',
+  bc_camera_motion: 'Number',
+  bc_camera_motion_at: 'Number',
 }
 
 export const STEP_UP_ONLY_BLOCK_TYPES: ReadonlySet<string> = new Set([
@@ -74,4 +93,16 @@ export const STEP_UP_ONLY_BLOCK_TYPES: ReadonlySet<string> = new Set([
   'bc_collision_near',
   'controls_whileUntil',
   'controls_for',
+  'bc_mic_start',
+  'bc_mic_volume',
+  'bc_mic_loud',
+  'bc_sensor_start',
+  'bc_sensor_tilt',
+  'bc_sensor_accel',
+  'bc_sensor_shaken',
+  'bc_camera_start',
+  'bc_camera_draw',
+  'bc_camera_motion',
+  'bc_camera_motion_at',
+  'bc_camera_stop',
 ])

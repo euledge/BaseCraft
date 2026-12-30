@@ -91,6 +91,15 @@ describe('standalone HTML variants', () => {
           expect(html).toContain(decodeBase64(encodeCodeBase64(code)) ? 'atob(' : 'never')
           expect(html).toContain("new window.p5(undefined, document.getElementById('game'))")
           expect(html).toContain('BaseCraft')
+          expect(html).toContain('window.BaseCraft?.devices?.stopAll?.()')
+          expect(html).toContain("window.addEventListener('pagehide', stopAllMedia)")
+          expect(html).toContain("window.addEventListener('error', stopAllMedia)")
+          expect(html).toContain("window.addEventListener('unhandledrejection', stopAllMedia)")
+          expect(html).toContain('window.BaseCraft?.devices?.stopAll?.()')
+          expect(html).toContain('window.BaseCraft?.sound?.stopAll?.()')
+          expect(html).toContain('window.BaseCraft?.speech?.stop?.()')
+          expect(html).toContain("document.getElementById('restart')")
+          expect(html).toContain('location.reload()')
           expect(html).toContain(touchPad ? 'id="test-touch-pad"' : 'BaseCraft')
           expect(html).not.toContain(
             touchPad ? 'NEVER_MATCH_THIS_SENTINEL' : 'NEVER_MATCH_THIS_SENTINEL',

@@ -1,3 +1,4 @@
+import { SAMPLE_GAMES } from './samples'
 import { encodeCodeBase64, P5_CDN_URL } from './exporter'
 import * as runtime from './runtime'
 import * as Blockly from 'blockly'
@@ -198,7 +199,7 @@ it('まとあてでモードとブロックを切り替え、ハイスコアを�
   click('.bc-btn--run')
   click('[data-action="samples"]')
   const cards = Array.from(root.querySelectorAll('.bc-sample-card'))
-  expect(cards).toHaveLength(3)
+  expect(cards).toHaveLength(SAMPLE_GAMES.length)
   cards
     .find((card) => card.textContent?.includes('まとあて'))!
     .querySelector<HTMLButtonElement>('.bc-btn--sample-load')!
@@ -366,4 +367,78 @@ it('ステップアップでは構文エラーに例外名を表示する', () =
   editor.dispatchEvent(new Event('input'))
   click('.bc-btn--run')
   expect(root.querySelector('.bc-error-title')?.textContent).toContain('（SyntaxError）')
+})
+
+it('センサー稼働時にテストパネルを表示し、停止時に入力を消す', async () => {
+  vi.stubGlobal('DeviceOrientationEvent', class {})
+  vi.stubGlobal('DeviceMotionEvent', class {})
+  const options = vi.mocked(runtime.createPreviewController).mock.calls[0][2]!
+  const panel = root.querySelector<HTMLElement>('.bc-sensor-panel')!
+  expect(panel.hidden).toBe(true)
+  click('.bc-mode-toggle')
+  expect(panel.textContent).toContain('センサー・カメラ テスト')
+  click('.bc-btn--run')
+  options.deviceBridge!.handleRequest('sensor', 'start')
+  await vi.waitFor(() => expect(panel.hidden).toBe(false))
+  const slider = panel.querySelector('input')!
+  const simulate = vi.spyOn(options.deviceBridge!, 'setSimulatedInput')
+  slider.value = '45'
+  slider.dispatchEvent(new Event('input'))
+  expect(simulate).toHaveBeenCalledWith({ tiltLR: 45 })
+  click('.bc-btn--stop')
+  expect(panel.hidden).toBe(true)
+  expect(slider.value).toBe('0')
+})
+
+it('マイク稼働時に音量だけを表示し、停止時にパネルを閉じる', () => {
+  const options = vi.mocked(runtime.createPreviewController).mock.calls[0][2]!
+  click('.bc-btn--run')
+  options.onDeviceActiveChange!({
+    mic: true,
+    camera: false,
+    sensor: false,
+    sensorPermissionPending: false,
+    notice: null,
+  })
+  const panel = root.querySelector<HTMLElement>('.bc-sensor-panel')!
+  expect(panel.hidden).toBe(false)
+  expect(panel.querySelectorAll('.bc-sensor-row:not([hidden])')).toHaveLength(1)
+  expect(panel.querySelector('.bc-sensor-row:not([hidden])')?.textContent).toContain('マイク音量')
+  click('.bc-btn--stop')
+  expect(panel.hidden).toBe(true)
+})
+
+it('カメラ同意ゲートを表示し、拒否・許可・作品切替を扱う', async () => {
+  const options = vi.mocked(runtime.createPreviewController).mock.calls[0][2]!
+  const denied = options.confirmDeviceAccess!('camera')
+  const banner = root.querySelector<HTMLElement>('.bc-consent-banner')!
+  expect(banner.hidden).toBe(false)
+  click('.bc-btn--consent-deny')
+  await expect(denied).resolves.toBe(false)
+
+  const allowed = options.confirmDeviceAccess!('mic')
+  expect(root.querySelector<HTMLElement>('.bc-consent-banner')!.hidden).toBe(false)
+  click('.bc-btn--consent-allow')
+  await expect(allowed).resolves.toBe(true)
+  await expect(options.confirmDeviceAccess!('mic')).resolves.toBe(true)
+
+  click('[data-action="samples"]')
+  const cards = root.querySelectorAll<HTMLButtonElement>('.bc-sample-card')
+  cards[0].querySelector<HTMLButtonElement>('.bc-btn--sample-load')!.click()
+  const afterSwitch = options.confirmDeviceAccess!('mic')
+  await vi.waitFor(() =>
+    expect(root.querySelector<HTMLElement>('.bc-consent-banner')!.hidden).toBe(false),
+  )
+  click('.bc-btn--consent-deny')
+  await expect(afterSwitch).resolves.toBe(false)
+})
+
+it('pagehideでプレビューと全デバイスを停止する', () => {
+  const preview = vi.mocked(runtime.createPreviewController).mock.results[0].value
+  const options = vi.mocked(runtime.createPreviewController).mock.calls[0][2]!
+  const stopPreview = vi.spyOn(preview, 'stop')
+  const stopDevices = vi.spyOn(options.deviceBridge!, 'stopAll')
+  pagehide()
+  expect(stopPreview).toHaveBeenCalled()
+  expect(stopDevices).toHaveBeenCalled()
 })

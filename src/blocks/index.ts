@@ -17,6 +17,7 @@ const groups = {
   score: 120,
   timer: 60,
   webapi: 310,
+  sensor: 20,
   basic: 220,
 }
 const basic = [
@@ -49,6 +50,7 @@ const modes = new WeakMap<Blockly.Workspace, DifficultyMode>()
 function groupFor(type: string) {
   const group = type.split('_')[1]
   if (['sound', 'highscore', 'speech'].includes(group)) return 'webapi'
+  if (['mic', 'sensor', 'camera'].includes(group)) return 'sensor'
   return (group === 'math' ? 'basic' : group) as keyof typeof groups
 }
 
@@ -87,6 +89,18 @@ function fieldFor(type: string, name: string, value: string, mode: DifficultyMod
       return new Blockly.FieldDropdown([
         [easy ? 'よこ' : 'X', 'x'],
         [easy ? 'たて' : 'Y', 'y'],
+      ])
+    case 'TILT_AXIS':
+      return new Blockly.FieldDropdown([
+        [easy ? 'ひだり・みぎ' : '左右', 'lr'],
+        [easy ? 'まえ・うしろ' : '前後', 'fb'],
+      ])
+    case 'ACCEL_AXIS':
+      return new Blockly.FieldDropdown([
+        [easy ? 'つよさ' : '強さ', 'strength'],
+        ['X', 'x'],
+        ['Y', 'y'],
+        ['Z', 'z'],
       ])
     case 'EDGE':
       return new Blockly.FieldDropdown([
@@ -242,6 +256,16 @@ export function createBlocklyWorkspace(
     const copy = structuredClone(state)
     visit(copy, (block) => {
       if (!Object.hasOwn(defaults, block.type)) return
+      if (block.type === 'bc_mic_loud') {
+        if (block.fields?.THRESHOLD !== undefined) {
+          block.fields.LEVEL = block.fields.THRESHOLD
+          delete block.fields.THRESHOLD
+        }
+        if (block.inputs?.THRESHOLD !== undefined) {
+          block.inputs.LEVEL = block.inputs.THRESHOLD
+          delete block.inputs.THRESHOLD
+        }
+      }
       for (const [key, value] of Object.entries(block.fields ?? {})) {
         if (typeof defaults[block.type][key] !== 'number') continue
         block.inputs ??= {}
@@ -252,8 +276,11 @@ export function createBlocklyWorkspace(
     Blockly.serialization.workspaces.load(copy, workspace)
     if (mode === 'easy') {
       for (const block of workspace.getAllBlocks(false)) {
-        if (STEP_UP_ONLY_BLOCK_TYPES.has(block.type) && block.type.startsWith('controls_')) {
-          block.inputList[0].insertFieldAt(0, '[★]')
+        if (STEP_UP_ONLY_BLOCK_TYPES.has(block.type)) {
+          const first = block.inputList[0]
+          if (!first.fieldRow.some((field) => field.getText().startsWith('[★]'))) {
+            first.insertFieldAt(0, '[★]')
+          }
         }
       }
     }

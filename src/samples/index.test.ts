@@ -27,7 +27,18 @@ function compile(sample: SampleGame) {
 function run(sample: SampleGame) {
   let now = 0
   const window = new EventTarget()
+  const toast = {
+    style: { cssText: '' },
+    setAttribute() {},
+    remove() {},
+    textContent: '',
+  }
   Object.assign(window, {
+    document: {
+      createElement: () => ({ ...toast, style: { cssText: '' } }),
+      body: { append() {} },
+      querySelector: () => null,
+    },
     localStorage: {
       getItem: () => null,
       setItem: () => undefined,
@@ -88,7 +99,7 @@ it.each(SAMPLE_GAMES)('$id loads, generates and runs in its advertised mode', (s
   const copy = cloneSampleWorkspace(sample)
   expect(copy).toEqual(sample.workspace)
   expect(copy.blocks).not.toBe(sample.workspace.blocks)
-  const advanced = sample.id === 'target-shooter'
+  const advanced = sample.mode === 'stepUp'
   expect(sample.mode).toBe(advanced ? 'stepUp' : 'easy')
   expect(countStepUpBlocksInState(sample.workspace) > 0).toBe(advanced)
   const { game, frames } = run(sample)
@@ -150,4 +161,53 @@ it('uses pointer/touch and variable-based high-score display in the target shoot
   expect(code).toContain('BaseCraft.highScore.save')
   expect(code).not.toContain('今回の点')
   expect(code).not.toMatch(/highScore\.get\(\)[\s\S]*score\.set/)
+})
+
+it('includes a sensor adventure as the fourth step-up sample', () => {
+  expect(SAMPLE_GAMES).toHaveLength(4)
+  const sample = getSampleGame('sensor-adventure')!
+  expect(sample.title).toBe('声と傾きの宇宙キャッチ')
+  expect(sample.titleEasy).toBe('こえとかたむきの うちゅうキャッチ')
+  expect(sample.previewPresetId).toBe('alien')
+  expect(sample.mode).toBe('stepUp')
+  const code = compile(sample)
+  expect(code).toContain('BaseCraft.sensor.start();')
+  expect(code).toContain('BaseCraft.mic.start();')
+  expect(code).toContain('BaseCraft.camera.start();')
+  expect(code).toContain('BaseCraft.sensor.tilt("lr")')
+  expect(code).toContain('BaseCraft.mic.isLoud(15)')
+  expect(code).toContain('BaseCraft.camera.motion()')
+  expect(code).toContain('BaseCraft.camera.motion()')
+  expect(code).toContain('BaseCraft.sensor.isShaken()')
+  expect(code).toContain('BaseCraft.camera.stop();')
+  expect(code).toContain('fill("#ffe082");')
+  expect(code).toContain('fill("#e0ecff");')
+  expect(code).toContain('かたむき・←→でいどう／こえ・スペースでジャンプ')
+})
+
+it('moves, boosts, catches stars and stops the camera in sensor adventure', () => {
+  const sample = getSampleGame('sensor-adventure')!
+  const { game, frames, expire, text } = run(sample)
+  game.sensor.tilt = vi.fn(() => 18)
+  game.sensor.isShaken = vi.fn(() => false)
+  game.mic.isLoud = vi.fn(() => true)
+  game.camera.motion = vi.fn(() => 0)
+  game.camera.stop = vi.fn()
+
+  const startX = game.sprites.getPos('alien', 'x')
+  const startY = game.sprites.getPos('alien', 'y')
+  frames(1)
+  expect(game.sprites.getPos('alien', 'x')).toBe(startX + 1.8)
+  expect(game.sprites.getPos('alien', 'y')).toBe(startY - 5)
+
+  game.sprites.setPos('star', game.sprites.getPos('alien', 'x'), game.sprites.getPos('alien', 'y'))
+  frames(1)
+  expect(game.score.get()).toBe(1)
+  expect(game.sound.play.mock.calls.map(([effect]: string[]) => effect)).toContain('coin')
+
+  expire()
+  frames(5)
+  expect(text).toHaveBeenCalledWith('タイムアップ！', 120, 200)
+  expect(text).toHaveBeenCalledWith('かたむき・←→でいどう／こえ・スペースでジャンプ', 8, 380)
+  expect(game.camera.stop).toHaveBeenCalledTimes(1)
 })

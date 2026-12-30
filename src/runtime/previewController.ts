@@ -4,6 +4,12 @@ import type { CodeSpan, DifficultyMode, PreviewController, RuntimeHostCallbacks 
 import { translateRuntimeError } from './errorTranslator'
 import { instrumentUserCode } from './loopGuard'
 import { buildGameApiScript } from './gameApi'
+import {
+  createDeviceBridge,
+  type ActiveDevicesState,
+  type DeviceBridgeController,
+  type DeviceStateSnapshot,
+} from './deviceBridge'
 
 const api = buildGameApiScript(DEFAULT_SPRITE_PRESETS)
 
@@ -12,6 +18,10 @@ function documentFor(runId: string, guardId: string) {
   const script = (source: string) =>
     `<script nonce="${nonce}">${source.replace(/<\/script/gi, '<\\/script')}</script>`
   const bootstrap = String.raw`(() => {
+    const stopPropagation = Function.prototype.call.bind(Event.prototype.stopImmediatePropagation)
+    const readData = Function.prototype.call.bind(Object.getOwnPropertyDescriptor(MessageEvent.prototype, 'data').get)
+    const readSource = Function.prototype.call.bind(Object.getOwnPropertyDescriptor(MessageEvent.prototype, 'source').get)
+    const host = parent
     const setTimeout = window.setTimeout.bind(window)
     const clearTimeout = window.clearTimeout.bind(window)
     const setInterval = window.setInterval.bind(window)
@@ -21,6 +31,11 @@ function documentFor(runId: string, guardId: string) {
     const guardId = "${guardId}"
     const runId = "${runId}"
     const send = (type,payload) => post({version:1,runId,type,payload}, '*')
+    let deviceListener
+    window.__bcDeviceBridge = {
+      request(device, action) { send('DEVICE_REQUEST', {device, action}) },
+      onState(listener) { deviceListener = listener }
+    }
     window.__bcReportHighScore = (key,value) => send('HIGH_SCORE_SET',{key,value})
     let game, active = false, finished = false, ticks = 0, start = 0
     const now = performance.now.bind(performance)
@@ -31,12 +46,13 @@ function documentFor(runId: string, guardId: string) {
       finished = true
       clearTimeout(reset)
       clearInterval(heartbeat)
+      window.BaseCraft?.devices?.stopAll?.()
       window.BaseCraft?.sound?.stopAll?.()
       window.BaseCraft?.speech?.stop?.()
       document.querySelectorAll('audio,video').forEach(media => media.pause())
       game?.remove()
     }
-    addEventListener('pagehide', stop)
+    addEventListener('pagehide', () => { send('PAGEHIDE'); stop() }, true)
     function fail(error, event) {
       if (finished) return
       const stack = String(error?.stack ?? '').match(/basecraft-user\.js:(\d+):(\d+)/)
@@ -74,10 +90,13 @@ function documentFor(runId: string, guardId: string) {
       }
     }})
     addEventListener('message', e => {
-      const m = e.data
-      if (finished || e.source !== parent || m?.version !== 1 || m.runId !== runId) return
-      e.stopImmediatePropagation()
+      if (finished || readSource(e) !== host) return
+      const m = readData(e)
+      if (m?.version !== 1) return
+      stopPropagation(e)
+      if (m.type === 'DEVICE_STATE') return deviceListener?.(m.payload)
       if (m.type === 'STOP') return stop()
+      if (m.runId !== runId) return
       if (m.type !== 'RUN' || active || typeof m.payload?.code !== 'string') return
       active = true
       try {
@@ -104,6 +123,9 @@ function documentFor(runId: string, guardId: string) {
 }
 
 export interface PreviewControllerOptions {
+  confirmDeviceAccess?: (device: 'mic' | 'camera') => Promise<boolean> | boolean
+  deviceBridge?: DeviceBridgeController
+  onDeviceActiveChange?: (state: ActiveDevicesState) => void
   getMode?: () => DifficultyMode
   getInitialHighScores?: () => Record<string, number>
   onHighScoreUpdate?: (key: string, value: number) => void
@@ -117,6 +139,13 @@ export function createPreviewController(
   let last: [string, readonly CodeSpan[]] | undefined
   let disposeRun: (() => void) | undefined
   let disposed = false
+  let forward: ((snapshot: DeviceStateSnapshot) => void) | undefined
+  const deviceCallbacks = {
+    onState: (snapshot: DeviceStateSnapshot) => forward?.(snapshot),
+    onActiveChange: options?.onDeviceActiveChange,
+  }
+  const bridge = options?.deviceBridge ?? createDeviceBridge(deviceCallbacks)
+  const unsubscribe = options?.deviceBridge?.subscribe?.(deviceCallbacks)
   function run(code: string, spans: readonly CodeSpan[] = []) {
     if (disposed) return
     disposeRun?.()
@@ -149,6 +178,46 @@ export function createPreviewController(
       }
     }, 1000)
     const updates: number[] = []
+    let loaded = false
+    function onLoad() {
+      if (loaded || state !== 'loading') {
+        fail({ phase: 'runtime', name: 'Error', message: 'Preview navigation blocked' })
+      }
+      loaded = true
+    }
+    frame.addEventListener('load', onLoad)
+    const requests: number[] = []
+    let starts = 0
+    const lastStart = new Map<string, number>()
+    const granted = new Set<string>()
+    const pending = new Map<string, symbol>()
+    async function confirm(device: 'mic' | 'camera') {
+      const token = Symbol()
+      pending.set(device, token)
+      let allowed = false
+      try {
+        allowed = (await options?.confirmDeviceAccess?.(device)) === true
+      } catch {
+        // A failed prompt cannot authorize hardware access.
+      }
+      if (pending.get(device) !== token || state === 'stopped') return
+      pending.delete(device)
+      if (!allowed) return bridge.markDenied?.(device)
+      granted.add(device)
+      bridge.handleRequest(device, 'start')
+    }
+    forward = (payload) => {
+      if (state === 'sent' || state === 'running') {
+        // The child removes sessions marked inactive. Preserve requests awaiting consent.
+        if (payload.active && pending.size) {
+          const active = { ...payload.active }
+          if (pending.has('mic')) active.mic = true
+          if (pending.has('camera')) active.camera = true
+          payload = { ...payload, active }
+        }
+        frame.contentWindow?.postMessage({ version: 1, type: 'DEVICE_STATE', payload }, '*')
+      }
+    }
     let count = 0
     function receive(event: MessageEvent) {
       const m = event.data
@@ -160,6 +229,11 @@ export function createPreviewController(
         m.runId !== runId
       )
         return
+      if (m.type === 'PAGEHIDE') {
+        disposeRun?.()
+        callbacks.onPhaseChange('stopped')
+        return
+      }
       if (m.type === 'READY' && state === 'loading') {
         state = 'sent'
         const initialHighScores = options?.getInitialHighScores?.() ?? {}
@@ -167,6 +241,25 @@ export function createPreviewController(
           { version: 1, runId, type: 'RUN', payload: { code: program.code, initialHighScores } },
           '*',
         )
+      } else if (m.type === 'DEVICE_REQUEST' && (state === 'sent' || state === 'running')) {
+        const { device, action } = m.payload ?? {}
+        if (device !== 'mic' && device !== 'camera' && device !== 'sensor') return
+        if (action === 'stop') {
+          pending.delete(device)
+          return bridge.handleRequest(device, 'stop')
+        }
+        if (action !== 'start' || starts >= 30 || pending.has(device)) return
+        const now = performance.now()
+        while (requests.length && now - requests[0] >= 1000) requests.shift()
+        if (requests.length >= 10 || now - (lastStart.get(device) ?? -Infinity) < 500) return
+        starts++
+        lastStart.set(device, now)
+        requests.push(now)
+        if (device !== 'sensor' && options?.confirmDeviceAccess && !granted.has(device)) {
+          void confirm(device)
+          return
+        }
+        bridge.handleRequest(device, action)
       } else if (m.type === 'HIGH_SCORE_SET' && (state === 'sent' || state === 'running')) {
         const { key, value } = m.payload ?? {}
         if (
@@ -209,10 +302,14 @@ export function createPreviewController(
     }
     disposeRun = () => {
       state = 'stopped'
+      frame.removeEventListener('load', onLoad)
+      pending.clear()
+      forward = undefined
+      bridge.stopAll()
       disposeRun = undefined
       window.removeEventListener('message', receive)
       window.clearInterval(watchdog)
-      frame.contentWindow?.postMessage({ version: 1, runId, type: 'STOP' }, '*')
+      frame.contentWindow?.postMessage({ version: 1, type: 'STOP' }, '*')
       frame.remove()
     }
     window.addEventListener('message', receive)
@@ -226,12 +323,17 @@ export function createPreviewController(
     },
     stop() {
       if (disposed) return
-      disposeRun?.()
+      if (disposeRun) disposeRun()
+      else bridge.stopAll()
       callbacks.onPhaseChange('stopped')
     },
     dispose() {
+      if (disposed) return
       disposed = true
-      disposeRun?.()
+      if (disposeRun) disposeRun()
+      else bridge.stopAll()
+      unsubscribe?.()
+      if (!options?.deviceBridge) bridge.dispose()
       last = undefined
     },
   }

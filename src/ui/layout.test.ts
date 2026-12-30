@@ -298,3 +298,25 @@ it('JS エラーからコードタブの該当行へ移動する', () => {
     root.remove()
   }
 })
+
+it('places focusable separators between the panes and notifies resize until disposal', () => {
+  const { root, shell } = setup()
+  const col = root.querySelector('.bc-blockly-pane + .bc-splitter--col')!
+  const row = root.querySelector('.bc-preview-pane + .bc-splitter--row')!
+  expect(col.nextElementSibling?.matches('.bc-right-pane')).toBe(true)
+  expect(row.nextElementSibling?.matches('.bc-code-pane')).toBe(true)
+  for (const handle of [col, row]) {
+    expect(handle.getAttribute('role')).toBe('separator')
+    expect(handle.getAttribute('tabindex')).toBe('0')
+  }
+  expect(col.getAttribute('aria-orientation')).toBe('vertical')
+  expect(row.getAttribute('aria-orientation')).toBe('horizontal')
+  const resize = vi.fn()
+  window.addEventListener('resize', resize)
+  col.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }))
+  shell.dispose()
+  row.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' }))
+  window.removeEventListener('resize', resize)
+  localStorage.removeItem('basecraft:v1:layoutSplit')
+  expect(resize).toHaveBeenCalledOnce()
+})

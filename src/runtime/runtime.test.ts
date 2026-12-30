@@ -4,6 +4,7 @@ import { DEFAULT_SPRITE_PRESETS } from '../assets/sprites'
 import {
   buildGameApiScript,
   createPreviewController,
+  createDeviceBridge,
   instrumentUserCode,
   translateRuntimeError,
 } from './index'
@@ -102,6 +103,7 @@ it('isolates runs and releases the frame and listeners', () => {
   for (const match of scripts) new Function(match[1])
   for (const part of [
     'const setTimeout = window.setTimeout.bind(window)',
+    'Event.prototype.stopImmediatePropagation',
     'document.currentScript?.remove()',
     "script.removeAttribute('nonce')",
     'Object.defineProperty(window, guardId',
@@ -525,3 +527,119 @@ it('includes exception names in stepUp mode', () => {
   expect(onError.mock.calls[0][0].friendlyTitle).toContain('SyntaxError')
   controller.dispose()
 })
+
+it('validates and limits device requests per run and stops an injected bridge', () => {
+  const host = document.body.appendChild(document.createElement('div'))
+  const bridge = createDeviceBridge({ onState: vi.fn() })
+  const request = vi.spyOn(bridge, 'handleRequest').mockImplementation(() => {})
+  const stop = vi.spyOn(bridge, 'stopAll')
+  const controller = createPreviewController(
+    host,
+    { onError: vi.fn(), onPhaseChange: vi.fn() },
+    { deviceBridge: bridge },
+  )
+  controller.run('')
+  const frame = host.querySelector('iframe')!
+  const runId = frame.srcdoc.match(/const runId = "([^"]+)"/)![1]
+  const source = frame.contentWindow!
+  const post = vi.spyOn(source, 'postMessage')
+  function send(payload?: unknown, type = 'DEVICE_REQUEST') {
+    window.dispatchEvent(
+      new MessageEvent('message', { source, data: { version: 1, runId, type, payload } }),
+    )
+  }
+  const valid = { device: 'mic', action: 'start' }
+  send(valid)
+  send(undefined, 'READY')
+  send({ ...valid, device: '__proto__' })
+  send({ ...valid, action: ['start'] })
+  send(null)
+  expect(request).not.toHaveBeenCalled()
+  const now = vi.spyOn(performance, 'now').mockReturnValue(10)
+  for (let i = 0; i < 11; i++) send(valid)
+  expect(request).toHaveBeenCalledOnce()
+  for (let i = 1; i <= 31; i++) {
+    now.mockReturnValue(10 + i * 500)
+    send(valid)
+  }
+  expect(request).toHaveBeenCalledTimes(30)
+  send({ device: 'camera', action: 'stop' })
+  now.mockRestore()
+  expect(request).toHaveBeenLastCalledWith('camera', 'stop')
+  bridge.setSimulatedInput({ tiltFB: 30 })
+  expect(post).toHaveBeenCalledWith(
+    { version: 1, type: 'DEVICE_STATE', payload: expect.objectContaining({ tiltFB: 30 }) },
+    '*',
+  )
+  controller.stop()
+  expect(stop).toHaveBeenCalledOnce()
+  controller.dispose()
+  expect(stop).toHaveBeenCalledTimes(2)
+  bridge.dispose()
+  host.remove()
+})
+
+it.each(['load', 'PAGEHIDE'])(
+  'releases hardware on %s and ignores late consent',
+  async (reason) => {
+    vi.useFakeTimers()
+    const host = document.body.appendChild(document.createElement('div'))
+    const bridge = createDeviceBridge({ onState: vi.fn() })
+    const stop = vi.spyOn(bridge, 'stopAll')
+    const getUserMedia = vi.fn()
+    vi.stubGlobal('navigator', { mediaDevices: { getUserMedia } })
+    let grant!: (value: boolean) => void
+    const permission = new Promise<boolean>((resolve) => {
+      grant = resolve
+    })
+    const controller = createPreviewController(
+      host,
+      { onError: vi.fn(), onPhaseChange: vi.fn() },
+      {
+        deviceBridge: bridge,
+        confirmDeviceAccess: (device) => (device === 'mic' ? false : permission),
+      },
+    )
+    try {
+      controller.run('')
+      const frame = host.querySelector('iframe')!
+      const runId = frame.srcdoc.match(/const runId = "([^"]+)"/)![1]
+      const send = (type: string, device?: string) =>
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            source: frame.contentWindow,
+            data: { version: 1, runId, type, payload: { device, action: 'start' } },
+          }),
+        )
+      send('READY')
+      send('DEVICE_REQUEST', 'mic')
+      await Promise.resolve()
+      expect(bridge.getActiveState().notice).toContain('マイク')
+      const post = vi.spyOn(frame.contentWindow!, 'postMessage')
+      send('DEVICE_REQUEST', 'camera')
+      bridge.handleRequest('mic', 'stop')
+      vi.advanceTimersByTime(40)
+      expect(post).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'DEVICE_STATE',
+          payload: expect.objectContaining({ active: expect.objectContaining({ camera: true }) }),
+        }),
+        '*',
+      )
+      expect(stop).not.toHaveBeenCalled()
+      if (reason === 'load') frame.dispatchEvent(new Event('load'))
+      else send(reason)
+      expect(stop).toHaveBeenCalledOnce()
+      expect(frame.isConnected).toBe(false)
+      grant(true)
+      await Promise.resolve()
+      expect(getUserMedia).not.toHaveBeenCalled()
+    } finally {
+      controller.dispose()
+      bridge.dispose()
+      host.remove()
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+    }
+  },
+)

@@ -61,6 +61,7 @@ function workspace(
   variables: string[] = [],
   fire?: Block[],
   pointerFire?: Block[],
+  background = '#dff6ff',
 ) {
   return {
     variables: variables.map((name) => ({ id: name, name })),
@@ -72,7 +73,7 @@ function workspace(
           type: 'bc_event_draw',
           x: 24,
           y: 440,
-          inputs: { DO: stack([bc('draw_background'), ...draw]) },
+          inputs: { DO: stack([bc('draw_background', { COLOR: background }), ...draw]) },
         },
         ...(fire
           ? [
@@ -111,10 +112,21 @@ const compare = (a: Block, OP: string, b: Value): Block => ({
   fields: { OP },
   inputs: { A: input(a), B: input(b) },
 })
+const arithmetic = (A: Block, OP: string, B: Value): Block => ({
+  type: 'math_arithmetic',
+  fields: { OP },
+  inputs: { A: input(A), B: input(B) },
+})
+const operation = (A: Block, OP: 'AND' | 'OR', B: Block): Block => ({
+  type: 'logic_operation',
+  fields: { OP },
+  inputs: { A: input(A), B: input(B) },
+})
 const playing = () => compare(bc('timer_remaining'), 'GT', 0)
 const create = (NAME: string, X: Value, Y: number, SIZE: number, PRESET = NAME) =>
   bc('sprite_create', { NAME, PRESET, X, Y, SIZE })
-const label = (TEXT: string, X = 120, Y = 200, SIZE = 24) => bc('draw_text', { TEXT, X, Y, SIZE })
+const label = (TEXT: string, X = 120, Y = 200, SIZE = 24, COLOR = '#24365e') =>
+  bc('draw_text', { TEXT, X, Y, SIZE, COLOR })
 const hit = (A: string, B: string) => bc('collision_hit', { A, B })
 const edge = (NAME: string, EDGE = 'bottom') => bc('collision_edge', { NAME, EDGE })
 const reset = (NAME: string) =>
@@ -259,6 +271,74 @@ const shooter = workspace(
   ],
 )
 
+const sensorBoost = operation(
+  operation(
+    operation(bc('mic_loud', { LEVEL: 15 }), 'OR', bc('input_key_down', { KEY: 'Space' })),
+    'OR',
+    compare(bc('camera_motion'), 'GT', 8),
+  ),
+  'OR',
+  bc('sensor_shaken'),
+)
+
+const sensorAdventure = workspace(
+  [
+    bc('sensor_start'),
+    bc('mic_start'),
+    bc('camera_start'),
+    create('alien', 200, 330, 64, 'alien'),
+    create('star', 200, 100, 36, 'star'),
+    set('終了', 0),
+    bc('score_set'),
+    bc('timer_start', { SECONDS: 30 }),
+  ],
+  [
+    bc('camera_draw', { ALPHA: 35 }),
+    bc('score_draw', { X: 10, Y: 30 }),
+    bc('timer_draw', { X: 280, Y: 30 }),
+    when(
+      playing(),
+      [
+        bc('sprite_move', {
+          NAME: 'alien',
+          DX: arithmetic(bc('sensor_tilt', { TILT_AXIS: 'lr' }), 'DIVIDE', 10),
+          DY: 0,
+        }),
+        when(bc('input_key_down', { KEY: 'ArrowLeft' }), [
+          bc('sprite_move', { NAME: 'alien', DX: -5, DY: 0 }),
+        ]),
+        when(bc('input_key_down', { KEY: 'ArrowRight' }), [
+          bc('sprite_move', { NAME: 'alien', DX: 5, DY: 0 }),
+        ]),
+        when(
+          sensorBoost,
+          [bc('sprite_move', { NAME: 'alien', DX: 0, DY: -5 })],
+          [bc('sprite_move', { NAME: 'alien', DX: 0, DY: 2 })],
+        ),
+        bc('sprite_clamp_edge', { NAME: 'alien' }),
+        when(hit('alien', 'star'), [
+          bc('sound_play', { EFFECT: 'coin' }),
+          bc('score_add'),
+          bc('sprite_set_pos', {
+            NAME: 'star',
+            X: bc('math_random', { MIN: 20, MAX: 380 }),
+            Y: bc('math_random', { MIN: 20, MAX: 380 }),
+          }),
+        ]),
+      ],
+      [
+        label('タイムアップ！', 120, 200, 32, '#ffe082'),
+        label('かたむき・←→でいどう／こえ・スペースでジャンプ', 8, 380, 12, '#e0ecff'),
+        when(compare(get('終了'), 'EQ', 0), [set('終了', 1), bc('camera_stop')]),
+      ],
+    ),
+  ],
+  ['終了'],
+  undefined,
+  undefined,
+  '#141b3a',
+)
+
 export const SAMPLE_GAMES: readonly SampleGame[] = [
   {
     id: 'apple-catch',
@@ -295,6 +375,19 @@ export const SAMPLE_GAMES: readonly SampleGame[] = [
     remixHintEasy: 'まとを ちいさくして ちょうせんしよう。',
     previewPresetId: 'target',
     workspace: shooter,
+  },
+  {
+    id: 'sensor-adventure',
+    title: '声と傾きの宇宙キャッチ',
+    titleEasy: 'こえとかたむきの うちゅうキャッチ',
+    mode: 'stepUp',
+    description: '傾き・声・カメラの動き・振りで宇宙人を動かし、星をキャッチして得点を競ぼう。',
+    descriptionEasy:
+      'かたむきやこえ、カメラのうごきで うちゅうじんをうごかし、ほしをキャッチしよう。',
+    remixHint: 'しきい値やブースト量、星の動き方を変えてみよう。',
+    remixHintEasy: 'こえのしきい値や ブーストのはやさを かえてみよう。',
+    previewPresetId: 'alien',
+    workspace: sensorAdventure,
   },
 ]
 

@@ -5,6 +5,8 @@ export function buildGameApiScript(spritePresets: readonly SpritePreset[]): stri
     spritePresets.map(({ id, dataUri, fallbackEmoji }) => [id, { dataUri, fallbackEmoji }]),
   ).replaceAll('<', '\\u003c')
   return String.raw`(() => {
+    const deviceBridge = window.__bcDeviceBridge
+    try { delete window.__bcDeviceBridge } catch {}
     const presets = new Map(${data})
     const items = new Map()
     const number = v => Number.isFinite(+v) ? +v : 0
@@ -13,8 +15,10 @@ export function buildGameApiScript(spritePresets: readonly SpritePreset[]): stri
       push()
       textAlign(centered ? CENTER : LEFT, CENTER)
       textSize(size)
-      fill(0)
-      noStroke()
+      window.stroke?.(255)
+      window.strokeWeight?.(Math.max(3,size*0.18))
+      window.strokeJoin?.(window.ROUND)
+      fill(20)
       text(value, x, y)
       pop()
     }
@@ -378,8 +382,250 @@ export function buildGameApiScript(spritePresets: readonly SpritePreset[]): stri
       }
     }
     speech.cancel = speech.stop
+    const notices = new Set()
+    function notice(message) {
+      if (!message || notices.has(message)) return
+      notices.add(message)
+      showText(message, '')
+    }
+    const sessions = Object.create(null)
+    const names = {mic:'マイク', sensor:'センサー', camera:'カメラ'}
+    const percent = v => clamp(number(v),0,100)
+    function release(stream) {
+      for (const track of stream.getTracks()) track.stop()
+    }
+    function stopDevice(key) {
+      const session = sessions[key]
+      if (!session) return
+      delete sessions[key]
+      if (deviceBridge) {
+        deviceBridge.request(key,'stop')
+        return
+      }
+      if (session?.stream) release(session.stream)
+      session?.cleanup?.()
+    }
+    function failed(key, session) {
+      if (sessions[key] !== session) return
+      stopDevice(key)
+      notice(names[key] + 'がつかえないよ。きょかやせっていをたしかめてね。')
+    }
+    async function startDevice(key, setup) {
+      if (sessions[key]) return
+      const session = sessions[key] = {seq:0, drawnSeq:0}
+      try {
+        if (deviceBridge) {
+          await deviceBridge.request(key,'start')
+          return
+        }
+        if (key !== 'sensor') {
+          const constraints = key === 'mic' ? {audio:true} :
+            {video:{facingMode:'user',width:160,height:160}}
+          const stream = await window.navigator.mediaDevices.getUserMedia(constraints)
+          // Permission may have arrived after stop, or after a new start.
+          if (sessions[key] !== session) return release(stream)
+          session.stream = stream
+        }
+        await setup(session)
+      } catch { failed(key,session) }
+    }
+    deviceBridge?.onState(snap => {
+      notice(snap.notice)
+      for (const key of Object.keys(sessions)) {
+        if (snap.active?.[key] === false) delete sessions[key]
+        else sessions[key].state = snap
+      }
+      const cam = sessions.camera
+      if (!cam || snap.cameraFrameDataUrl === undefined) return
+      if (snap.cameraFrameDataUrl === null) {
+        cam.frame = cam.url = null
+        cam.drawnSeq = cam.seq
+        return
+      }
+      if (cam.url === snap.cameraFrameDataUrl) return
+      const seq = ++cam.seq
+      const image = new window.Image()
+      image.onload = () => {
+        if (seq > cam.drawnSeq) {
+          cam.drawnSeq = seq
+          cam.frame = image
+        }
+      }
+      image.src = cam.url = snap.cameraFrameDataUrl
+    })
+
+    async function openMic(session) {
+      const audio = new (window.AudioContext || window.webkitAudioContext)()
+      function resume() {
+        try { audio.resume()?.catch(() => {}) } catch {}
+      }
+      session.cleanup = () => {
+        window.removeEventListener('pointerdown',resume)
+        window.removeEventListener('keydown',resume)
+        audio.close()?.catch(() => {})
+      }
+      const analyser = audio.createAnalyser()
+      analyser.fftSize = 1024
+      audio.createMediaStreamSource(session.stream).connect(analyser)
+      const samples = new Uint8Array(analyser.fftSize)
+      session.read = () => {
+        analyser.getByteTimeDomainData(samples)
+        let total = 0
+        for (const sample of samples) total += (sample-128)**2
+        return Math.round(Math.sqrt(total/samples.length)*100/128)
+      }
+      if (audio.state === 'suspended') {
+        resume()
+        if (audio.state === 'suspended') {
+          window.addEventListener('pointerdown',resume,{once:true})
+          window.addEventListener('keydown',resume,{once:true})
+        }
+      }
+    }
+    const mic = {
+      start: () => startDevice('mic',openMic),
+      stop: () => stopDevice('mic'),
+      volume: () => percent(sessions.mic?.read?.() ?? sessions.mic?.state?.micVolume),
+      isLoud: (threshold=30) => mic.volume() >= number(threshold)
+    }
+
+    function openSensor(session) {
+      const types = [window.DeviceOrientationEvent,window.DeviceMotionEvent].filter(Boolean)
+      if (!types.length && !('ondeviceorientation' in window || 'ondevicemotion' in window)) {
+        throw new Error()
+      }
+      const state = session.state = {}
+      function orientation(event) {
+        state.tiltLR = event.gamma
+        state.tiltFB = event.beta
+      }
+      let previous
+      const hasFiniteAxis = a => a && (Number.isFinite(a.x) || Number.isFinite(a.y) || Number.isFinite(a.z))
+      function motion(event) {
+        const gravity = event.accelerationIncludingGravity
+        const a = hasFiniteAxis(gravity) ? gravity : event.acceleration
+        if (!hasFiniteAxis(a)) return
+        state.accelX = number(a?.x)
+        state.accelY = number(a?.y)
+        state.accelZ = number(a?.z)
+        const strength = sensor.accel()
+        const delta = Math.abs(strength - (previous ?? strength))
+        previous = strength
+        if (delta > 12) session.until = performance.now()+350
+      }
+      function listen() {
+        window.addEventListener('deviceorientation',orientation)
+        window.addEventListener('devicemotion',motion)
+      }
+      let button
+      session.cleanup = () => {
+        button?.remove()
+        window.removeEventListener('deviceorientation',orientation)
+        window.removeEventListener('devicemotion',motion)
+      }
+      const gated = types.filter(type => typeof type.requestPermission === 'function')
+      if (!gated.length) return listen()
+      button = window.document.createElement('button')
+      button.textContent = 'センサーをきょかする'
+      button.style.cssText = 'position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);z-index:10000;padding:16px'
+      button.onclick = async () => {
+        button.remove()
+        try {
+          const results = await Promise.all(gated.map(type => type.requestPermission()))
+          if (results.every(value => value === 'granted')) {
+            if (sessions.sensor === session) listen()
+            return
+          }
+        } catch {}
+        failed('sensor',session)
+      }
+      window.document.body.append(button)
+    }
+    const sensor = {
+      start: () => startDevice('sensor',openSensor),
+      stop: () => stopDevice('sensor'),
+      tilt: (axis='lr') => clamp(number(sessions.sensor?.state?.[axis==='fb'?'tiltFB':'tiltLR']),-90,90),
+      accel(axis='strength') {
+        const state = sessions.sensor?.state
+        const x = number(state?.accelX), y = number(state?.accelY), z = number(state?.accelZ)
+        return axis==='x'?x:axis==='y'?y:axis==='z'?z:Math.hypot(x,y,z)
+      },
+      isShaken: () => !!sessions.sensor?.state?.shaken || performance.now() < sessions.sensor?.until
+    }
+
+    async function openCamera(session) {
+      const video = window.document.createElement('video')
+      video.setAttribute('playsinline','')
+      video.muted = true
+      video.srcObject = session.stream
+      let timer
+      session.cleanup = () => {
+        clearInterval(timer)
+        video.pause()
+        video.srcObject = null
+      }
+      await video.play()
+      if (sessions.camera !== session) return
+      session.frame = video
+      const canvas = window.document.createElement('canvas')
+      canvas.width = canvas.height = 16
+      const ctx = canvas.getContext('2d',{willReadFrequently:true})
+      if (!ctx) throw new Error()
+      const grid = new Float32Array(256)
+      const previous = new Float32Array(256)
+      const state = session.state = {cameraGrid:grid}
+      let first = true
+      function sample() {
+        if (video.readyState < 2) return
+        try {
+          ctx.drawImage(video,0,0,16,16)
+          const pixels = ctx.getImageData(0,0,16,16).data
+          let total = 0
+          for (let i=0; i<256; i++) {
+            const j = i*4
+            const brightness = (pixels[j]*299 + pixels[j+1]*587 + pixels[j+2]*114)/2550
+            grid[i] = first ? 0 : Math.abs(brightness-previous[i])
+            previous[i] = brightness
+            total += grid[i]
+          }
+          first = false
+          state.cameraMotion = total/256
+        } catch { failed('camera',session) }
+      }
+      timer = setInterval(sample,100)
+      sample()
+    }
+    const camera = {
+      start: () => startDevice('camera',openCamera),
+      stop: () => stopDevice('camera'),
+      draw(alpha=100) {
+        const frame = sessions.camera?.frame, ctx = window.drawingContext
+        if (!frame || !ctx || frame.readyState < 2) return
+        ctx.save()
+        try {
+          ctx.globalAlpha = percent(alpha)/100
+          ctx.translate(W(),0)
+          ctx.scale(-1,1)
+          ctx.drawImage(frame,0,0,W(),H())
+        } finally { ctx.restore() }
+      },
+      motion: () => percent(sessions.camera?.state?.cameraMotion),
+      motionAt(x=200,y=200) {
+        const col = clamp(Math.floor((1-number(x)/W())*16),0,15)
+        const row = clamp(Math.floor(number(y)/H()*16),0,15)
+        return percent(sessions.camera?.state?.cameraGrid?.[row*16+col])
+      }
+    }
+    const devices = {
+      stopAll() {
+        mic.stop()
+        sensor.stop()
+        camera.stop()
+      }
+    }
+    if (!deviceBridge) window.addEventListener('pagehide',devices.stopAll)
     window.BaseCraft = {
-      sprites, input, sound, highScore, speech,
+      sprites, input, sound, highScore, speech, mic, sensor, camera, devices,
       collision: {
         hit:sprites.overlaps, distance,
         isNear: (x,y,u,v,t) => distance(x,y,u,v) <= number(t),

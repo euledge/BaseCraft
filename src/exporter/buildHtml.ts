@@ -133,7 +133,20 @@ ${gameApi}
 })();
   </script>
   <script>
-document.getElementById('restart')?.addEventListener('click', () => location.reload());
+(() => {
+  const stopAllMedia = () => {
+    window.BaseCraft?.devices?.stopAll?.();
+    window.BaseCraft?.sound?.stopAll?.();
+    window.BaseCraft?.speech?.stop?.();
+  };
+  window.addEventListener('error', stopAllMedia);
+  window.addEventListener('unhandledrejection', stopAllMedia);
+  window.addEventListener('pagehide', stopAllMedia);
+  document.getElementById('restart')?.addEventListener('click', () => {
+    stopAllMedia();
+    location.reload();
+  });
+})();
   </script>
 </body>
 </html>`

@@ -33,6 +33,18 @@ const calls: Record<string, string> = {
   bc_timer_remaining: 'timer.remaining',
   bc_timer_draw: 'timer.draw',
   bc_math_random: 'math.randomInt',
+  bc_mic_start: 'mic.start',
+  bc_mic_volume: 'mic.volume',
+  bc_mic_loud: 'mic.isLoud',
+  bc_sensor_start: 'sensor.start',
+  bc_sensor_tilt: 'sensor.tilt',
+  bc_sensor_accel: 'sensor.accel',
+  bc_sensor_shaken: 'sensor.isShaken',
+  bc_camera_start: 'camera.start',
+  bc_camera_draw: 'camera.draw',
+  bc_camera_motion: 'camera.motion',
+  bc_camera_motion_at: 'camera.motionAt',
+  bc_camera_stop: 'camera.stop',
 }
 const operators: Record<string, string> = {
   ADD: '+',

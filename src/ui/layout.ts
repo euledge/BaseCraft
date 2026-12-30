@@ -1,3 +1,4 @@
+import { attachSplitResizers } from './splitResize.js'
 import type { JsBridgeSnapshot, ReturnToBlocksDecision } from './jsBridgeState.js'
 import type { DifficultyMode, GeneratedProgram, RuntimePhase, RuntimeError } from '../types.js'
 
@@ -21,6 +22,7 @@ export interface AppShellHandlers {
 export interface AppShell {
   readonly blocklyContainer: HTMLElement
   readonly previewContainer: HTMLElement
+  readonly sensorPanelSlot: HTMLElement
   setMode(mode: DifficultyMode): void
   setSaveStatus(status: 'idle' | 'saving' | 'saved' | 'error', message?: string): void
   setJsBridgeState(snapshot: JsBridgeSnapshot): void
@@ -286,7 +288,8 @@ export function createAppShell(root: HTMLElement, handlers: AppShellHandlers): A
   })
 
   ctrlBar.append(phaseBadge)
-  previewPane.append(dirtyBanner, previewContainer, errorPanel)
+  const sensorPanelSlot = el('div', { class: 'bc-sensor-panel-slot' })
+  previewPane.append(dirtyBanner, previewContainer, sensorPanelSlot, errorPanel)
 
   // ── code pane ──
   const codeSection = el('section', { class: 'bc-pane bc-code-pane' })
@@ -430,12 +433,36 @@ export function createAppShell(root: HTMLElement, handlers: AppShellHandlers): A
       ? `ステップアップ専用ブロックが ${count} 件あります。そのまま動作・保存されます`
       : ''
   }
-  rightPane.append(ctrlBar, previewPane, codeSection)
+  const colSplitter = el('div', {
+    class: 'bc-splitter bc-splitter--col',
+    role: 'separator',
+    'aria-orientation': 'vertical',
+    'aria-label': 'ブロックエリアと実行エリアの幅を変更',
+    tabindex: '0',
+    title: 'ドラッグで幅を変更（ダブルクリックで戻す）',
+  })
+  const rowSplitter = el('div', {
+    class: 'bc-splitter bc-splitter--row',
+    role: 'separator',
+    'aria-orientation': 'horizontal',
+    'aria-label': '実行エリアとコードエリアの高さを変更',
+    tabindex: '0',
+    title: 'ドラッグで高さを変更（ダブルクリックで戻す）',
+  })
+  rightPane.append(ctrlBar, previewPane, rowSplitter, codeSection)
   selectTab('blockly')
 
   // ── assemble main ──
-  main.append(tabsNav, blocklyPane, rightPane)
+  main.append(tabsNav, blocklyPane, colSplitter, rightPane)
   root.append(header, notice, main)
+  const resizer = attachSplitResizers({
+    root,
+    mainContainer: main,
+    rightContainer: rightPane,
+    colHandle: colSplitter,
+    rowHandle: rowSplitter,
+    onResize: () => window.dispatchEvent(new Event('resize')),
+  })
 
   /* -- state setters -- */
 
@@ -637,6 +664,7 @@ export function createAppShell(root: HTMLElement, handlers: AppShellHandlers): A
   }
 
   const dispose = (): void => {
+    resizer.dispose()
     header.remove()
     notice.remove()
     main.remove()
@@ -645,6 +673,7 @@ export function createAppShell(root: HTMLElement, handlers: AppShellHandlers): A
   return {
     blocklyContainer,
     previewContainer: previewInner,
+    sensorPanelSlot,
     setMode,
     setSaveStatus,
     setJsBridgeState,

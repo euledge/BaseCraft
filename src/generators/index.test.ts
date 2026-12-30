@@ -114,6 +114,40 @@ it('changes the injected workspace mode without losing the project', () => {
   }
 })
 
+it('keeps one star and separates mic size from collision threshold across mode changes', () => {
+  const container = document.body.appendChild(document.createElement('div'))
+  const canvas = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+    measureText: () => ({ width: 40 }),
+  } as unknown as CanvasRenderingContext2D)
+  const controller = createBlocklyWorkspace(container, 'stepUp')
+  try {
+    controller.load(
+      project({
+        type: 'bc_event_draw',
+        inputs: {
+          DO: input({
+            type: 'controls_if',
+            inputs: {
+              IF0: input({ type: 'bc_mic_loud', fields: { THRESHOLD: 25 } }),
+            },
+          }),
+        },
+      }),
+    )
+    controller.setMode('easy')
+    expect(container.textContent).toContain('[★]')
+    expect(container.textContent).toContain('おおきさ')
+    expect(container.textContent).not.toContain('きょり')
+    expect((container.textContent?.match(/\[★\]/g) ?? []).length).toBeGreaterThanOrEqual(1)
+    expect(JSON.stringify(controller.save())).toContain('"LEVEL"')
+    expect(controller.generate().code).toContain('BaseCraft.mic.isLoud(')
+  } finally {
+    controller.dispose()
+    canvas.mockRestore()
+    container.remove()
+  }
+})
+
 type State = Blockly.serialization.blocks.State
 const input = (block: State) => ({ block })
 const num = (NUM: number) => input({ type: 'math_number', fields: { NUM } })
@@ -253,7 +287,7 @@ it('generates every custom block with a mapped fragment and a Japanese explanati
           : { type }
     return { type: 'bc_event_draw', inputs: { DO: input(command) } }
   })
-  expect(events).toHaveLength(38)
+  expect(events).toHaveLength(50)
   Blockly.serialization.workspaces.load(project(...events), workspace)
   const p = generateProgram(workspace, 'stepUp')
   expect(p.diagnostics).toEqual([])
@@ -261,6 +295,153 @@ it('generates every custom block with a mapped fragment and a Japanese explanati
   for (const b of workspace.getAllBlocks(false)) {
     expect(fragment(p, b)).toBeTruthy()
     expect(p.explanations[b.id].summary).toMatch(/[ぁ-ん]/)
+  }
+})
+
+it('generates all sensor and camera blocks with exact calls, spans and explanations', () => {
+  const state = project(
+    {
+      type: 'bc_event_setup',
+      inputs: {
+        DO: input({
+          type: 'bc_mic_start',
+          next: input({
+            type: 'bc_sensor_start',
+            next: input({
+              type: 'bc_camera_start',
+              next: input({
+                type: 'bc_camera_draw',
+                inputs: { ALPHA: num(100) },
+                next: input({ type: 'bc_camera_stop' }),
+              }),
+            }),
+          }),
+        }),
+      },
+    },
+    {
+      type: 'bc_event_draw',
+      inputs: {
+        DO: input({
+          type: 'bc_score_set',
+          inputs: { VALUE: input({ type: 'bc_mic_volume' }) },
+          next: input({
+            type: 'bc_score_set',
+            inputs: { VALUE: input({ type: 'bc_sensor_tilt' }) },
+            next: input({
+              type: 'bc_score_set',
+              inputs: { VALUE: input({ type: 'bc_sensor_accel' }) },
+              next: input({
+                type: 'bc_score_set',
+                inputs: { VALUE: input({ type: 'bc_camera_motion' }) },
+                next: input({
+                  type: 'bc_score_set',
+                  inputs: {
+                    VALUE: input({
+                      type: 'bc_camera_motion_at',
+                      inputs: { X: num(200), Y: num(200) },
+                    }),
+                  },
+                  next: input({
+                    type: 'controls_if',
+                    inputs: {
+                      IF0: input({ type: 'bc_mic_loud', inputs: { LEVEL: num(30) } }),
+                      DO0: input({
+                        type: 'controls_if',
+                        inputs: {
+                          IF0: input({ type: 'bc_sensor_shaken' }),
+                          DO0: input({ type: 'bc_camera_draw', inputs: { ALPHA: num(100) } }),
+                        },
+                      }),
+                    },
+                  }),
+                }),
+              }),
+            }),
+          }),
+        }),
+      },
+    },
+  )
+  Blockly.serialization.workspaces.load(state, workspace)
+  const p = generateProgram(workspace, 'stepUp')
+  parse(p.code, { ecmaVersion: 'latest' })
+  expect(p.diagnostics).toEqual([])
+
+  const expected: Record<string, string> = {
+    bc_mic_start: 'BaseCraft.mic.start();',
+    bc_mic_volume: 'BaseCraft.mic.volume()',
+    bc_mic_loud: 'BaseCraft.mic.isLoud(30)',
+    bc_sensor_start: 'BaseCraft.sensor.start();',
+    bc_sensor_tilt: 'BaseCraft.sensor.tilt("lr")',
+    bc_sensor_accel: 'BaseCraft.sensor.accel("strength")',
+    bc_sensor_shaken: 'BaseCraft.sensor.isShaken()',
+    bc_camera_start: 'BaseCraft.camera.start();',
+    bc_camera_draw: 'BaseCraft.camera.draw(100);',
+    bc_camera_motion: 'BaseCraft.camera.motion()',
+    bc_camera_motion_at: 'BaseCraft.camera.motionAt(200, 200)',
+    bc_camera_stop: 'BaseCraft.camera.stop();',
+  }
+  for (const [type, code] of Object.entries(expected)) {
+    const block = find(type)
+    expect(block).toBeTruthy()
+    expect(fragment(p, block)).toBe(code)
+    const span = p.spans.find((s) => s.blockId === block.id)!
+    expect(span.startLine).toBeGreaterThanOrEqual(1)
+    expect(span.startCol).toBeGreaterThanOrEqual(1)
+    expect(span.endLine).toBeGreaterThanOrEqual(span.startLine)
+    expect(span.endCol).toBeGreaterThanOrEqual(span.startCol)
+    const explanation = p.explanations[block.id]
+    expect(explanation.title).toBeTruthy()
+    expect(explanation.summary).toBeTruthy()
+    expect(explanation.tryHint).toBeTruthy()
+    expect(explanation.summary).not.toMatch(/\{\w+\}/)
+  }
+})
+
+it('shows sensor blocks only in stepUp and counts all placed sensor blocks', () => {
+  const sensorTypes = [
+    'bc_mic_start',
+    'bc_mic_volume',
+    'bc_mic_loud',
+    'bc_sensor_start',
+    'bc_sensor_tilt',
+    'bc_sensor_accel',
+    'bc_sensor_shaken',
+    'bc_camera_start',
+    'bc_camera_draw',
+    'bc_camera_motion',
+    'bc_camera_motion_at',
+    'bc_camera_stop',
+  ]
+  const easyJson = JSON.stringify(buildToolbox('easy'))
+  const stepJson = JSON.stringify(buildToolbox('stepUp'))
+  expect(easyJson).not.toContain('センサー・カメラ')
+  expect(stepJson).toContain('センサー・カメラ')
+  for (const type of sensorTypes) {
+    expect(easyJson).not.toContain(type)
+    expect(stepJson).toContain(type)
+    expect(getKnownBlockTypes().has(type)).toBe(true)
+  }
+
+  const state = {
+    blocks: {
+      languageVersion: 0,
+      blocks: sensorTypes.map((type) => ({ type })),
+    },
+  }
+  expect(countStepUpBlocksInState(state)).toBe(12)
+
+  const container = document.body.appendChild(document.createElement('div'))
+  const controller = createBlocklyWorkspace(container, 'easy')
+  try {
+    controller.load(state)
+    expect(controller.save()).toBeTruthy()
+    expect(container.textContent).toContain('[★]')
+    expect(controller.generate().code).toBeTruthy()
+  } finally {
+    controller.dispose()
+    container.remove()
   }
 })
 

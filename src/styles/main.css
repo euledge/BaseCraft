@@ -220,6 +220,14 @@ body {
   overflow-y: auto;
 }
 
+.bc-sensor-panel-slot {
+  margin: 0 12px 12px;
+}
+
+.bc-sensor-panel-slot:empty {
+  margin: 0;
+}
+
 /* ---------- プレビュー操作バー & アクションボタン ---------- */
 
 .bc-preview-pane {

@@ -18,12 +18,12 @@ function setup() {
 }
 
 describe('BaseCraft project modals', () => {
-  it('shows three sample cards and selects a sample then closes', () => {
+  it('shows all sample cards and selects a sample then closes', () => {
     const { root, handlers, modals } = setup()
     modals.openSamples(SAMPLE_GAMES, 'easy')
 
-    expect(root.querySelectorAll('.bc-sample-card')).toHaveLength(3)
-    expect(root.querySelectorAll('.bc-sample-icon img')).toHaveLength(3)
+    expect(root.querySelectorAll('.bc-sample-card')).toHaveLength(SAMPLE_GAMES.length)
+    expect(root.querySelectorAll('.bc-sample-icon img')).toHaveLength(SAMPLE_GAMES.length)
 
     root.querySelector<HTMLButtonElement>('.bc-btn--sample-load')!.click()
     expect(handlers.onSelectSample).toHaveBeenCalledWith(SAMPLE_GAMES[0])

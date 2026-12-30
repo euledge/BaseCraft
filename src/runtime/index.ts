@@ -2,3 +2,4 @@ export { createPreviewController, type PreviewControllerOptions } from './previe
 export { instrumentUserCode } from './loopGuard'
 export { translateRuntimeError } from './errorTranslator'
 export { buildGameApiScript } from './gameApi'
+export * from './deviceBridge'

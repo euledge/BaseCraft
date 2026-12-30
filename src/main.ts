@@ -1,4 +1,6 @@
 import './styles/main.css'
+import './styles/splitter.css'
+import './styles/sensorPanel.css'
 import './styles/jsEditor.css'
 import './styles/projectUi.css'
 import './styles/exportModal.css'
@@ -12,8 +14,8 @@ import {
   getKnownBlockTypes,
   getStarterWorkspaceState,
 } from './blocks'
-import { createPreviewController } from './runtime'
-import { createAppShell, createJsBridgeState, type JsBridgeSnapshot } from './ui'
+import { createDeviceBridge, createPreviewController } from './runtime'
+import { createAppShell, createSensorPanel, createJsBridgeState, type JsBridgeSnapshot } from './ui'
 
 import { SAMPLE_GAMES, cloneSampleWorkspace } from './samples'
 import { createProjectModals } from './ui/projectModals'
@@ -103,15 +105,21 @@ export function mountBaseCraft(
     },
     onConfirmStepUpToEasy: () => applyMode('easy'),
     onEnterJsMode(useExistingDraft) {
+      consentedDevices.clear()
+      sensorPanel.clearConsent()
       refreshCode()
       switchSource(jsBridge.enterJsMode(useExistingDraft))
       scheduleSave()
     },
     onJsDraftChange(code) {
+      consentedDevices.clear()
+      sensorPanel.clearConsent()
       syncSource(jsBridge.updateJsDraft(code))
       scheduleSave()
     },
     onResetJsFromBlocks() {
+      consentedDevices.clear()
+      sensorPanel.clearConsent()
       syncSource(jsBridge.resetDraftFromBlocks())
       scheduleSave()
     },
@@ -122,7 +130,7 @@ export function mountBaseCraft(
     },
     onRun: run,
     onRestart: run,
-    onStop: () => preview.stop(),
+    onStop: () => stopPreview(),
     onErrorBlockSelect(blockId) {
       if (!jsBridge.getSnapshot().highlightEnabled) return
       workspace.highlightBlock(blockId)
@@ -138,13 +146,40 @@ export function mountBaseCraft(
         title: 'わたしのゲーム',
         workspace: getStarterWorkspaceState(),
       })
+  const consentedDevices = new Set<'mic' | 'camera'>()
+  // The preview subscribes to the injected bridge and forwards snapshots to the current iframe.
+  const deviceBridge = createDeviceBridge({ onState() {} })
+  const sensorPanel = createSensorPanel({
+    onSimulatedInput: (input) => deviceBridge.setSimulatedInput(input),
+    onShake: () => deviceBridge.triggerSimulatedShake(),
+    onReset: () => deviceBridge.setSimulatedInput({ tiltLR: null, tiltFB: null, micVolume: null }),
+    onStopDevices: () => {
+      deviceBridge.handleRequest('camera', 'stop')
+      deviceBridge.handleRequest('mic', 'stop')
+    },
+    onRequestSensorPermission: () => {
+      void deviceBridge.requestSensorPermission()
+    },
+  })
+  shell.sensorPanelSlot.append(sensorPanel.element)
   const preview = createPreviewController(
     shell.previewContainer,
     {
-      onPhaseChange: shell.setPhase,
+      onPhaseChange(phase) {
+        shell.setPhase(phase)
+        if (phase !== 'running') sensorPanel.resetInputs()
+      },
       onError: shell.showError,
     },
     {
+      deviceBridge,
+      confirmDeviceAccess: async (device) => {
+        if (consentedDevices.has(device)) return true
+        const allowed = await sensorPanel.requestConsent(device, currentProject.meta.title)
+        if (allowed) consentedDevices.add(device)
+        return allowed
+      },
+      onDeviceActiveChange: (state) => sensorPanel.setActiveDevices(state),
       getMode: () => currentProject.mode,
       getInitialHighScores: () => loadHighScores(storage, currentProject.meta.id),
       onHighScoreUpdate(key, value) {
@@ -250,9 +285,25 @@ export function mountBaseCraft(
     if (document.hidden) flushSave()
   }
 
+  function stopPreview() {
+    preview.stop()
+    sensorPanel.clearConsent()
+    deviceBridge.stopAll()
+    sensorPanel.setActiveDevices({
+      mic: false,
+      sensor: false,
+      camera: false,
+      sensorPermissionPending: false,
+      notice: null,
+    })
+  }
+
   function replaceProject(project: ProjectData) {
     flushSave()
-    preview.stop()
+    consentedDevices.clear()
+    sensorPanel.clearConsent()
+    stopPreview()
+    deviceBridge.stopAll()
     currentProject = project
     restoreProject()
     scheduleSave()
@@ -272,6 +323,7 @@ export function mountBaseCraft(
       Blockly.Events.enable()
     }
     shell.setMode(currentProject.mode)
+    sensorPanel.setMode(currentProject.mode)
     exportModal.setMode(currentProject.mode)
     jsBridge.returnToBlocks('discardDraft')
     refreshCode()
@@ -281,9 +333,12 @@ export function mountBaseCraft(
   }
 
   function applyMode(mode: DifficultyMode) {
+    consentedDevices.clear()
+    sensorPanel.clearConsent()
     shell.showStepUpConfirm(null)
     workspace.setMode(mode)
     shell.setMode(mode)
+    sensorPanel.setMode(mode)
     exportModal.setMode(mode)
     currentProject.mode = mode
     refreshCode()
@@ -323,7 +378,13 @@ export function mountBaseCraft(
 
   restoreProject()
   document.addEventListener('visibilitychange', onVisibilityChange)
-  window.addEventListener('pagehide', flushSave)
+  function pagehide() {
+    flushSave()
+    preview.stop()
+    sensorPanel.clearConsent()
+    deviceBridge.stopAll()
+  }
+  window.addEventListener('pagehide', pagehide)
   const unsubscribeChange = workspace.onChange(() => {
     refreshCode()
     scheduleSave()
@@ -341,14 +402,18 @@ export function mountBaseCraft(
       disposed = true
       window.clearTimeout(timer)
       document.removeEventListener('visibilitychange', onVisibilityChange)
-      window.removeEventListener('pagehide', flushSave)
+      window.removeEventListener('pagehide', pagehide)
       exportModal.dispose()
       modals.dispose()
       observer?.disconnect()
       window.removeEventListener('resize', workspace.resize)
       unsubscribeChange()
       unsubscribeSelection()
+      sensorPanel.clearConsent()
+      preview.stop()
       preview.dispose()
+      deviceBridge.dispose()
+      sensorPanel.dispose()
       workspace.dispose()
       shell.dispose()
     },
